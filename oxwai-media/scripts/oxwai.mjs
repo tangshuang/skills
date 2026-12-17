@@ -1,0 +1,488 @@
+#!/usr/bin/env node
+/**
+ * Oxwai Media CLI — single-file, zero-dependency (Node >= 18, built-in fetch).
+ *
+ * Wraps the Oxwai open API:
+ *   GET  /api/v1/models?type=media   media model catalog (with API key; falls
+ *                                    back to the public /api/store/models when
+ *                                    no key is configured)
+ *   POST /api/v1/generations     synchronous generation (image / TTS / music / sound / tools)
+ *   POST /api/v1/tasks           async task (video / digital human)
+ *   GET  /api/v1/tasks/:id       poll task to terminal state
+ *
+ * Auth: Authorization: Bearer <OXWAI_API_KEY>  (key looks like ak_...)
+ * Base: OXWAI_API_BASE env override (see DEFAULT_API_BASE below).
+ *
+ * Outputs are zero-storage pass-through: upstream short-lived URLs or inline
+ * base64 data URLs. This CLI downloads them to local files immediately —
+ * do not retry the same URL later, it will expire.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const DEFAULT_API_BASE = 'https://www.oxwai.com';
+const API_BASE = (process.env.OXWAI_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
+const USER_AGENT = 'oxwai-media-skill/1.0';
+const DEFAULT_OUT_DIR = './oxwai-outputs';
+const DEFAULT_POLL_INTERVAL = 5; // seconds
+const DEFAULT_TASK_TIMEOUT = 1800; // seconds (video can take a long time)
+const GEN_TIMEOUT = 600_000; // ms — sync generation can take tens of seconds to minutes
+
+const USAGE = `Usage:
+  node oxwai.mjs models [--json]
+      List available models from the public catalog.
+      Default prints one model id per line; --json prints the full catalog
+      (params contract / modes / limits / cost per model).
+
+  node oxwai.mjs gen -m <model> [-p key=value]... [--params-json <json>] [-o <dir>]
+      Synchronous generation (image / TTS / music / sound / tools).
+      Downloads all outputs to <dir> (default ${DEFAULT_OUT_DIR}) and prints
+      local file paths + cost.
+
+  node oxwai.mjs task -m <model> [-p key=value]... [--params-json <json>]
+                      [-o <dir>] [--no-wait] [--interval <sec>] [--timeout <sec>]
+      Async generation (video / digital human). Submits the task, then polls
+      every --interval seconds until terminal state, then downloads outputs.
+      --no-wait: submit only, print the task id and a resume command.
+
+  node oxwai.mjs poll --task-id <id> [-o <dir>] [--interval <sec>] [--timeout <sec>]
+      Resume polling an existing task and download outputs on success.
+
+  node oxwai.mjs --help
+
+Options:
+  -p key=value       One engine param, repeatable. Values are parsed as JSON
+                     when possible (numbers, booleans, arrays, objects), raw
+                     strings otherwise. Reference images / audio must be public
+                     URLs or base64 data URLs.
+  --params-json <json>  Merge a full JSON object into params (after -p flags).
+  -o, --out <dir>    Output directory (default ${DEFAULT_OUT_DIR}, created if missing).
+  --json             models: print full catalog JSON.
+
+Env:
+  OXWAI_API_KEY      Required for gen/task/poll. Create one in the Oxwai console
+                     (starts with ak_).
+  OXWAI_API_BASE     Override the API base URL (default ${DEFAULT_API_BASE}).
+`;
+
+/** @returns {string} */
+function nowStamp() {
+    return new Date().toISOString().slice(11, 19); // HH:MM:SS
+}
+
+function log(msg) {
+    process.stdout.write(`${msg}\n`);
+}
+
+function die(code, msg) {
+    process.stderr.write(`${msg}\n`);
+    process.exit(code);
+}
+
+/** Parse a `-p key=value` value: JSON when possible, raw string otherwise. */
+function parseParamValue(raw) {
+    try {
+        return JSON.parse(raw);
+    } catch {
+        return raw;
+    }
+}
+
+/**
+ * Minimal argv parser: first positional is the command, the rest are flags.
+ * @returns {{ command: string, flags: Map<string, string[]>, positional: string[] }}
+ */
+function parseArgv(argv) {
+    const [command = '', ...rest] = argv;
+    const flags = new Map();
+    const positional = [];
+    /** @type {[string, boolean][]} value-taken: -p, -m, -o, --params-json, --task-id, --interval, --timeout */
+    const VALUE_FLAGS = new Map([
+        ['p', true], ['m', true], ['o', true], ['out', true],
+        ['params-json', true], ['task-id', true], ['interval', true], ['timeout', true],
+    ]);
+    for (let i = 0; i < rest.length; i += 1) {
+        const token = rest[i];
+        if (token === '--help' || token === '-h') {
+            flags.set('help', ['true']);
+            continue;
+        }
+        let name = null;
+        let inlineValue = null;
+        if (token.startsWith('--')) {
+            const eq = token.indexOf('=');
+            if (eq > -1) {
+                name = token.slice(2, eq);
+                inlineValue = token.slice(eq + 1);
+            } else {
+                name = token.slice(2);
+            }
+        } else if (token.startsWith('-') && token.length > 1) {
+            name = token.slice(1);
+        } else {
+            positional.push(token);
+            continue;
+        }
+        const takesValue = VALUE_FLAGS.has(name);
+        let value = inlineValue;
+        if (takesValue && value === null) {
+            i += 1;
+            value = rest[i];
+            if (value === undefined) die(2, `Missing value for --${name}`);
+        } else if (!takesValue && value === null) {
+            value = 'true';
+        }
+        const list = flags.get(name) || [];
+        list.push(value);
+        flags.set(name, list);
+    }
+    return { command, flags, positional };
+}
+
+function requireApiKey() {
+    const key = (process.env.OXWAI_API_KEY || '').trim();
+    if (!key) {
+        die(2, `[config] OXWAI_API_KEY is not set.\nGet one from the Oxwai console (it starts with ak_), then:\n  export OXWAI_API_KEY=ak_xxx`);
+    }
+    return key;
+}
+
+/**
+ * HTTP request helper. Throws a formatted Error on non-2xx.
+ * @param {{ path: string, method?: string, body?: object|null, auth?: string|null, timeoutMs?: number }} args
+ */
+async function request({ path, method = 'GET', body = null, auth = null, timeoutMs = null }) {
+    const headers = {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/json',
+    };
+    if (auth) headers.Authorization = `Bearer ${auth}`;
+    if (body !== null) headers['Content-Type'] = 'application/json';
+    const options = { method, headers, body: body === null ? undefined : JSON.stringify(body) };
+    if (timeoutMs) {
+        const controller = new AbortController();
+        options.signal = controller.signal;
+        setTimeout(() => controller.abort(), timeoutMs).unref?.();
+    }
+    let res;
+    try {
+        res = await fetch(`${API_BASE}${path}`, options);
+    } catch (err) {
+        throw new Error(`[network] Cannot reach ${API_BASE}${path}: ${String(err)}`);
+    }
+    const text = await res.text();
+    let json = null;
+    try {
+        json = text ? JSON.parse(text) : null;
+    } catch {
+        json = null;
+    }
+    if (!res.ok) {
+        const errCode = json?.code ?? res.status;
+        const errMsg = json?.err || json?.error?.message || json?.message || text.slice(0, 300);
+        const error = new Error(`[HTTP ${res.status}] ${errCode}: ${errMsg}`);
+        // @ts-ignore — attach status for hint mapping
+        error.httpStatus = res.status;
+        throw error;
+    }
+    return json;
+}
+
+/** Map HTTP status to an actionable hint for the agent. */
+function hintForStatus(status) {
+    if (status === 401) return 'Hint: OXWAI_API_KEY missing or invalid (must start with ak_).';
+    if (status === 402) return 'Hint: insufficient credits — top up the account, then retry.';
+    if (status === 403) return 'Hint: access denied — the account level cannot use this model/api, or the key lacks permission.';
+    if (status === 404) return 'Hint: not found — check the model id (run `models`) or the task id.';
+    if (status === 406) return 'Hint: unknown model — run `models` and use an exact id from the catalog.';
+    if (status === 429) return 'Hint: rate limited — wait a moment and retry.';
+    if (status >= 500) return 'Hint: server-side error — safe to retry after a short wait.';
+    return '';
+}
+
+const MIME_EXT = {
+    'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+    'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
+    'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav',
+    'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/flac': 'flac',
+    'audio/x-m4a': 'm4a', 'application/json': 'json', 'text/plain': 'txt',
+};
+
+function extFromMime(mime) {
+    if (!mime) return null;
+    return MIME_EXT[String(mime).split(';')[0].trim().toLowerCase()] || null;
+}
+
+function extFromUrl(url) {
+    try {
+        const p = new URL(url).pathname;
+        const m = /\.([a-zA-Z0-9]{1,5})$/.exec(p);
+        return m ? m[1].toLowerCase() : null;
+    } catch {
+        return null;
+    }
+}
+
+function safeModelTag(model) {
+    return String(model || 'output').replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 60);
+}
+
+/**
+ * Save one output to a local file. Handles http(s) URLs and data URLs.
+ * @returns {Promise<string>} absolute file path written
+ */
+async function saveOutput(output, index, outDir, modelTag) {
+    const source = String(output?.source || output?.url || '');
+    if (!source) throw new Error(`[output] output #${index + 1} has no source field`);
+    const stamp = Date.now().toString(36);
+    if (source.startsWith('data:')) {
+        const m = /^data:([^;,]*)?(;base64)?,(.*)$/s.exec(source);
+        if (!m) throw new Error(`[output] cannot parse data URL of output #${index + 1}`);
+        const mime = m[1] || output?.mimetype || null;
+        const isBase64 = Boolean(m[2]);
+        const data = isBase64 ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3]));
+        const ext = extFromMime(mime) || 'bin';
+        const file = path.resolve(outDir, `${safeModelTag(modelTag)}-${stamp}-${index + 1}.${ext}`);
+        fs.writeFileSync(file, data);
+        return file;
+    }
+    let res;
+    try {
+        res = await fetch(source, { headers: { 'User-Agent': USER_AGENT } });
+    } catch (err) {
+        throw new Error(`[output] failed to download output #${index + 1}: ${String(err)}`);
+    }
+    if (!res.ok) throw new Error(`[output] download HTTP ${res.status} for output #${index + 1}`);
+    const ext = extFromMime(res.headers.get('content-type')) || extFromUrl(source) || 'bin';
+    const file = path.resolve(outDir, `${safeModelTag(modelTag)}-${stamp}-${index + 1}.${ext}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    fs.writeFileSync(file, buf);
+    return file;
+}
+
+/** Download every output, print local paths. @returns {string[]} paths */
+async function saveAllOutputs(outputs, outDir, model) {
+    const list = Array.isArray(outputs) ? outputs.filter(Boolean) : [];
+    if (!list.length) {
+        log('warning: generation succeeded but returned no outputs');
+        return [];
+    }
+    fs.mkdirSync(path.resolve(outDir), { recursive: true });
+    const paths = [];
+    for (let i = 0; i < list.length; i += 1) {
+        const p = await saveOutput(list[i], i, outDir, model);
+        paths.push(p);
+        const duration = list[i]?.duration ? ` (${list[i].duration}s)` : '';
+        log(`  saved: ${p}${duration}`);
+    }
+    return paths;
+}
+
+function buildParams(flags) {
+    const params = {};
+    for (const kv of flags.get('p') || []) {
+        const eq = kv.indexOf('=');
+        if (eq < 1) die(2, `Bad -p "${kv}" — expected key=value`);
+        const key = kv.slice(0, eq);
+        params[key] = parseParamValue(kv.slice(eq + 1));
+    }
+    const rawJson = flags.get('params-json')?.[0];
+    if (rawJson) {
+        let parsed;
+        try {
+            parsed = JSON.parse(rawJson);
+        } catch (err) {
+            die(2, `--params-json is not valid JSON: ${String(err)}`);
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            die(2, '--params-json must be a JSON object');
+        }
+        Object.assign(params, parsed);
+    }
+    return params;
+}
+
+function fail(err) {
+    const status = err?.httpStatus;
+    const hint = status ? hintForStatus(status) : '';
+    die(1, `${String(err?.message || err)}${hint ? `\n${hint}` : ''}`);
+}
+
+/* ---------------- commands ---------------- */
+
+/** Compact one-line cost summary for a catalog entry's cost field. */
+function summarizeCostItem(cost) {
+    if (cost === null || cost === undefined || cost === '') return '';
+    if (typeof cost === 'number') return `${cost} credits`;
+    if (typeof cost === 'object') {
+        const min = Number(cost.min);
+        const max = Number(cost.max);
+        if (Number.isFinite(min)) {
+            const range = Number.isFinite(max) && max !== min ? `-${max}` : '';
+            const unit = cost.unit ? ` credits/${cost.unit}` : ' credits';
+            return `${min}${range}${unit}`;
+        }
+        if (cost.charge !== undefined) return `${cost.charge} credits`;
+        return JSON.stringify(cost);
+    }
+    return String(cost);
+}
+
+async function cmdModels(flags) {
+    // With a key, use the authenticated v1 media catalog; without one, the public catalog
+    const apiKey = (process.env.OXWAI_API_KEY || '').trim();
+    let json = null;
+    if (apiKey) {
+        json = await request({ path: '/api/v1/models?type=media', auth: apiKey });
+        // OpenAI-list shape = the server predates ?type=media (type ignored, chat list returned)
+        // — fall back to the public catalog so listing stays correct pre-deployment
+        if (json?.object === 'list' && Array.isArray(json?.data)) {
+            process.stderr.write('note: this server does not support ?type=media yet (returned the OpenAI chat list); using the public catalog\n');
+            json = null;
+        }
+    }
+    if (!json) {
+        json = await request({ path: '/api/store/models' });
+    }
+    // the public /api/store/* response carries the {code,time,data} envelope (v1 is raw) — unwrap it
+    if (json && typeof json === 'object' && !Array.isArray(json) && 'data' in json && 'code' in json) {
+        json = json.data ?? {};
+    }
+    if (flags.has('json')) {
+        log(JSON.stringify(json, null, 2));
+        return;
+    }
+    const list = ['models', 'media', 'llm', 'chat']
+        .map((key) => json?.[key])
+        .find(Array.isArray);
+    const items = list || (Array.isArray(json) ? json : null);
+    if (!items) {
+        log('(catalog shape not recognized — printing full JSON)');
+        log(JSON.stringify(json, null, 2));
+        return;
+    }
+    log(`# ${items.length} models`);
+    for (const item of items) {
+        if (item && typeof item === 'object' && item.id) {
+            const parts = [String(item.id)];
+            if (item.type) parts.push(`type=${item.type}`);
+            const cost = summarizeCostItem(item.cost);
+            if (cost) parts.push(cost);
+            log(parts.join('  '));
+        } else {
+            log(String(item));
+        }
+    }
+    log('\n(run with --json for the full catalog: per-model params contract, modes, limits, cost)');
+}
+
+async function submitTask(model, params, auth) {
+    const result = await request({
+        path: '/api/v1/tasks',
+        method: 'POST',
+        body: { model, params },
+        auth,
+    });
+    const taskId = result?.task_id;
+    if (!taskId) throw new Error(`[api] task submit returned no task_id: ${JSON.stringify(result).slice(0, 300)}`);
+    return taskId;
+}
+
+async function cmdGen(flags) {
+    const auth = requireApiKey();
+    const model = flags.get('m')?.[0];
+    if (!model) die(2, 'gen requires -m <model> (run `models` to list ids)');
+    const params = buildParams(flags);
+    const outDir = flags.get('o')?.[0] || flags.get('out')?.[0] || DEFAULT_OUT_DIR;
+    log(`> generating (sync) model=${model} ...`);
+    const result = await request({
+        path: '/api/v1/generations',
+        method: 'POST',
+        body: { model, params },
+        auth,
+        timeoutMs: GEN_TIMEOUT,
+    });
+    await saveAllOutputs(result?.outputs, outDir, model);
+    if (result?.cost !== undefined) log(`cost: ${result.cost} credits`);
+}
+
+async function pollUntilTerminal(taskId, auth, flags, outDir, model) {
+    const interval = Math.max(2, Number(flags.get('interval')?.[0]) || DEFAULT_POLL_INTERVAL);
+    const timeout = Math.max(30, Number(flags.get('timeout')?.[0]) || DEFAULT_TASK_TIMEOUT);
+    const startedAt = Date.now();
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+        let result;
+        try {
+            result = await request({ path: `/api/v1/tasks/${encodeURIComponent(taskId)}`, auth });
+        } catch (err) {
+            if (err?.httpStatus === 404) {
+                fail(new Error(`[task] ${taskId} not found (expired or wrong id). Tasks may be cleaned up after their retention window.`));
+            }
+            throw err;
+        }
+        const status = result?.status;
+        if (status === 'succeeded') {
+            await saveAllOutputs(result?.outputs, outDir, model || taskId);
+            if (result?.cost !== undefined) log(`cost: ${result.cost} credits`);
+            return;
+        }
+        if (status === 'failed') {
+            fail(new Error(`[task] ${taskId} failed: ${result?.error || 'unknown error'}`));
+        }
+        const elapsed = Math.round((Date.now() - startedAt) / 1000);
+        log(`  [${nowStamp()}] status=${status || 'running'} elapsed=${elapsed}s`);
+        if (elapsed >= timeout) {
+            die(2, `[task] timed out after ${timeout}s (task is still running server-side).\nResume later with:\n  node oxwai.mjs poll --task-id ${taskId} -o ${outDir}`);
+        }
+        await new Promise((r) => setTimeout(r, interval * 1000));
+    }
+}
+
+async function cmdTask(flags) {
+    const auth = requireApiKey();
+    const model = flags.get('m')?.[0];
+    if (!model) die(2, 'task requires -m <model> (run `models` to list ids)');
+    const params = buildParams(flags);
+    const outDir = flags.get('o')?.[0] || flags.get('out')?.[0] || DEFAULT_OUT_DIR;
+    const noWait = (flags.get('no-wait')?.[0] || '') === 'true';
+    log(`> submitting task model=${model} ...`);
+    const taskId = await submitTask(model, params, auth);
+    if (noWait) {
+        log(`task_id: ${taskId}`);
+        log(`resume with:\n  node oxwai.mjs poll --task-id ${taskId} -o ${outDir}`);
+        return;
+    }
+    log(`task_id: ${taskId} (polling every few seconds, video can take minutes)`);
+    await pollUntilTerminal(taskId, auth, flags, outDir, model);
+}
+
+async function cmdPoll(flags) {
+    const auth = requireApiKey();
+    const taskId = flags.get('task-id')?.[0] || null;
+    if (!taskId) die(2, 'poll requires --task-id <id>');
+    const outDir = flags.get('o')?.[0] || flags.get('out')?.[0] || DEFAULT_OUT_DIR;
+    await pollUntilTerminal(taskId, auth, flags, outDir, taskId);
+}
+
+/* ---------------- main ---------------- */
+
+async function main() {
+    const { command, flags } = parseArgv(process.argv.slice(2));
+    if (!command || command === '--help' || command === '-h' || flags.has('help')) {
+        log(USAGE);
+        return;
+    }
+    try {
+        if (command === 'models') await cmdModels(flags);
+        else if (command === 'gen') await cmdGen(flags);
+        else if (command === 'task') await cmdTask(flags);
+        else if (command === 'poll') await cmdPoll(flags);
+        else die(2, `Unknown command "${command}".\n\n${USAGE}`);
+    } catch (err) {
+        fail(err);
+    }
+}
+
+main();

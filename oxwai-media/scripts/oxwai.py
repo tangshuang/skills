@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""Oxwai Media CLI — zero-dependency (Python >= 3.8, stdlib only).
+
+Feature-equivalent sibling of oxwai.mjs — same commands, flags, output
+format and exit codes. Use whichever runtime the machine has.
+
+  models [--json]                     list models from the public catalog
+  gen -m <model> [-p k=v]...          synchronous generation, auto-download
+  task -m <model> [-p k=v]...         async task: submit + poll + download
+  poll --task-id <id>                 resume polling an existing task
+
+Env: OXWAI_API_KEY (required for gen/task/poll), OXWAI_API_BASE (optional).
+"""
+
+import argparse
+import base64
+import json
+import os
+import re
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+API_BASE = os.environ.get('OXWAI_API_BASE', 'https://www.oxwai.com').rstrip('/')
+USER_AGENT = 'oxwai-media-skill/1.0'
+DEFAULT_OUT_DIR = './oxwai-outputs'
+DEFAULT_POLL_INTERVAL = 5  # seconds
+DEFAULT_TASK_TIMEOUT = 1800  # seconds
+GEN_TIMEOUT = 600  # seconds — sync generation can take tens of seconds to minutes
+
+MIME_EXT = {
+    'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+    'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
+    'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav',
+    'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/flac': 'flac',
+    'audio/x-m4a': 'm4a', 'application/json': 'json', 'text/plain': 'txt',
+}
+
+
+class CliError(Exception):
+    def __init__(self, message, exit_code=1, http_status=None):
+        super().__init__(message)
+        self.exit_code = exit_code
+        self.http_status = http_status
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def die(err):
+    hint = hint_for_status(err.http_status) if isinstance(err, CliError) else ''
+    sys.stderr.write(f'{err}\n' + (f'{hint}\n' if hint else ''))
+    sys.exit(err.exit_code if isinstance(err, CliError) else 1)
+
+
+def now_stamp():
+    return datetime.now(timezone.utc).strftime('%H:%M:%S')
+
+
+def hint_for_status(status):
+    if status is None:
+        return ''
+    if status == 401:
+        return 'Hint: OXWAI_API_KEY missing or invalid (must start with ak_).'
+    if status == 402:
+        return 'Hint: insufficient credits — top up the account, then retry.'
+    if status == 403:
+        return 'Hint: access denied — the account level cannot use this model/api, or the key lacks permission.'
+    if status == 404:
+        return 'Hint: not found — check the model id (run `models`) or the task id.'
+    if status == 406:
+        return 'Hint: unknown model — run `models` and use an exact id from the catalog.'
+    if status == 429:
+        return 'Hint: rate limited — wait a moment and retry.'
+    if status >= 500:
+        return 'Hint: server-side error — safe to retry after a short wait.'
+    return ''
+
+
+def require_api_key():
+    key = os.environ.get('OXWAI_API_KEY', '').strip()
+    if not key:
+        raise CliError(
+            '[config] OXWAI_API_KEY is not set.\n'
+            'Get one from the Oxwai console (it starts with ak_), then:\n'
+            '  export OXWAI_API_KEY=ak_xxx', exit_code=2)
+    return key
+
+
+def _urlopen(req, timeout):
+    """urlopen with a one-time certifi fallback — macOS system pythons ship no root certs."""
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.URLError as err:
+        if isinstance(getattr(err, 'reason', None), ssl.SSLCertVerificationError):
+            try:
+                import certifi  # optional dependency: used only when the default trust store fails
+            except ImportError:
+                raise CliError(
+                    '[network] SSL certificate verify failed — this Python has no root certificates.\n'
+                    'Fix: pip install certifi (macOS: also run "Install Certificates.command"),\n'
+                    'or use the node / sh runner instead.') from err
+            context = ssl.create_default_context(cafile=certifi.where())
+            opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context))
+            return opener.open(req, timeout=timeout)
+        raise
+
+
+def request(path, method='GET', body=None, auth=None, timeout=30):
+    """HTTP request; raises CliError with http_status on non-2xx."""
+    url = f'{API_BASE}{path}'
+    headers = {'User-Agent': USER_AGENT, 'Accept': 'application/json'}
+    data = None
+    if auth:
+        headers['Authorization'] = f'Bearer {auth}'
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+        data = json.dumps(body).encode('utf-8')
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with _urlopen(req, timeout) as res:
+            text = res.read().decode('utf-8', 'replace')
+            return json.loads(text) if text else None
+    except urllib.error.HTTPError as err:
+        try:
+            payload = json.loads(err.read().decode('utf-8', 'replace'))
+        except Exception:  # noqa: BLE001 - body may not be JSON
+            payload = None
+        code = payload.get('code') if isinstance(payload, dict) else None
+        detail = ''
+        if isinstance(payload, dict):
+            detail = payload.get('err') or (payload.get('error') or {}).get('message') or payload.get('message') or ''
+        message = f'[HTTP {err.code}] {code if code is not None else err.code}: {str(detail)[:300]}'
+        raise CliError(message, exit_code=1, http_status=err.code) from err
+    except urllib.error.URLError as err:
+        raise CliError(f'[network] Cannot reach {url}: {err.reason}', exit_code=1) from err
+
+
+def parse_param_value(raw):
+    """-p values are parsed as JSON when possible, raw strings otherwise."""
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError):
+        return raw
+
+
+def build_params(pairs, params_json):
+    params = {}
+    for kv in pairs or []:
+        if '=' not in kv:
+            raise CliError(f'Bad -p "{kv}" — expected key=value', exit_code=2)
+        key, _, value = kv.partition('=')
+        params[key] = parse_param_value(value)
+    if params_json:
+        try:
+            parsed = json.loads(params_json)
+        except ValueError as err:
+            raise CliError(f'--params-json is not valid JSON: {err}', exit_code=2) from err
+        if not isinstance(parsed, dict):
+            raise CliError('--params-json must be a JSON object', exit_code=2)
+        params.update(parsed)
+    return params
+
+
+def ext_from_mime(mime):
+    if not mime:
+        return None
+    return MIME_EXT.get(str(mime).split(';')[0].strip().lower())
+
+
+def ext_from_url(url):
+    match = re.search(r'\.([a-zA-Z0-9]{1,5})$', url.split('?')[0].split('#')[0])
+    return match.group(1).lower() if match else None
+
+
+def safe_model_tag(model):
+    return re.sub(r'[^a-zA-Z0-9._-]+', '-', str(model or 'output'))[:60]
+
+
+def save_output(output, index, out_dir, model_tag):
+    source = str(output.get('source') or output.get('url') or '')
+    if not source:
+        raise CliError(f'[output] output #{index + 1} has no source field')
+    stamp = format(time.time_ns() // 1_000_000, 'x')
+    if source.startswith('data:'):
+        match = re.match(r'^data:([^;,]*)?(;base64)?,(.*)$', source, re.DOTALL)
+        if not match:
+            raise CliError(f'[output] cannot parse data URL of output #{index + 1}')
+        mime = match.group(1) or output.get('mimetype')
+        if match.group(2):  # base64
+            data = base64.b64decode(match.group(3))
+        else:
+            data = urllib.request.unquote(match.group(3)).encode('utf-8')
+        ext = ext_from_mime(mime) or 'bin'
+        file_path = os.path.join(out_dir, f'{safe_model_tag(model_tag)}-{stamp}-{index + 1}.{ext}')
+        with open(file_path, 'wb') as fh:
+            fh.write(data)
+        return os.path.abspath(file_path)
+    req = urllib.request.Request(source, headers={'User-Agent': USER_AGENT})
+    try:
+        with _urlopen(req, timeout=300) as res:
+            content_type = res.headers.get('Content-Type')
+            buf = res.read()
+    except (urllib.error.URLError, urllib.error.HTTPError) as err:
+        raise CliError(f'[output] failed to download output #{index + 1}: {err}', exit_code=1) from err
+    ext = ext_from_mime(content_type) or ext_from_url(source) or 'bin'
+    file_path = os.path.join(out_dir, f'{safe_model_tag(model_tag)}-{stamp}-{index + 1}.{ext}')
+    with open(file_path, 'wb') as fh:
+        fh.write(buf)
+    return os.path.abspath(file_path)
+
+
+def save_all_outputs(outputs, out_dir, model):
+    items = [o for o in (outputs or []) if o]
+    if not items:
+        log('warning: generation succeeded but returned no outputs')
+        return []
+    os.makedirs(out_dir, exist_ok=True)
+    paths = []
+    for i, item in enumerate(items):
+        file_path = save_output(item, i, out_dir, model)
+        paths.append(file_path)
+        duration = f' ({item.get("duration")}s)' if item.get('duration') else ''
+        log(f'  saved: {file_path}{duration}')
+    return paths
+
+
+def summarize_cost_item(cost):
+    if cost is None or cost == '':
+        return ''
+    if isinstance(cost, (int, float)):
+        return f'{cost} credits'
+    if isinstance(cost, dict):
+        if isinstance(cost.get('min'), (int, float)):
+            maximum = cost.get('max')
+            rng = f'-{maximum}' if isinstance(maximum, (int, float)) and maximum != cost['min'] else ''
+            unit = f' credits/{cost["unit"]}' if cost.get('unit') else ' credits'
+            return f'{cost["min"]}{rng}{unit}'
+        if cost.get('charge') is not None:
+            return f'{cost["charge"]} credits'
+        return json.dumps(cost, ensure_ascii=False)
+    return str(cost)
+
+
+def unwrap_envelope(payload):
+    if isinstance(payload, dict) and 'data' in payload and 'code' in payload:
+        return payload.get('data') or {}
+    return payload
+
+
+def cmd_models(args):
+    # With a key, use the authenticated v1 media catalog; without one, the public catalog
+    key = os.environ.get('OXWAI_API_KEY', '').strip()
+    payload = None
+    if key:
+        payload = request('/api/v1/models?type=media', auth=key, timeout=30)
+        # OpenAI-list shape = the server predates ?type=media (type ignored, chat list returned)
+        # — fall back to the public catalog so listing stays correct pre-deployment
+        if payload.get('object') == 'list' and isinstance(payload.get('data'), list):
+            sys.stderr.write('note: this server does not support ?type=media yet '
+                             '(returned the OpenAI chat list); using the public catalog\n')
+            payload = None
+    if payload is None:
+        payload = request('/api/store/models', timeout=30)
+    payload = unwrap_envelope(payload)
+    if args.json:
+        log(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    items = next(
+        (payload[key] for key in ('models', 'media', 'llm', 'chat')
+         if isinstance(payload, dict) and isinstance(payload.get(key), list)),
+        payload if isinstance(payload, list) else None,
+    )
+    if items is None:
+        log('(catalog shape not recognized — printing full JSON)')
+        log(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    log(f'# {len(items)} models')
+    for item in items:
+        if isinstance(item, dict) and item.get('id'):
+            parts = [str(item['id'])]
+            if item.get('type'):
+                parts.append(f'type={item["type"]}')
+            cost = summarize_cost_item(item.get('cost'))
+            if cost:
+                parts.append(cost)
+            log('  '.join(parts))
+        else:
+            log(str(item))
+    log('\n(run with --json for the full catalog: per-model params contract, modes, limits, cost)')
+
+
+def cmd_gen(args):
+    auth = require_api_key()
+    params = build_params(args.p, args.params_json)
+    log(f'> generating (sync) model={args.model} ...')
+    result = request('/api/v1/generations', method='POST', body={'model': args.model, 'params': params},
+                     auth=auth, timeout=GEN_TIMEOUT)
+    save_all_outputs(result.get('outputs'), args.out, args.model)
+    if result.get('cost') is not None:
+        log(f'cost: {result["cost"]} credits')
+
+
+def poll_until_terminal(task_id, auth, args, out_dir, model_tag):
+    interval = max(2, args.interval or DEFAULT_POLL_INTERVAL)
+    timeout = max(30, args.timeout or DEFAULT_TASK_TIMEOUT)
+    started = time.monotonic()
+    while True:
+        try:
+            result = request(f'/api/v1/tasks/{urllib.request.quote(task_id, safe="")}', auth=auth, timeout=60)
+        except CliError as err:
+            if err.http_status == 404:
+                raise CliError(
+                    f'[task] {task_id} not found (expired or wrong id). '
+                    'Tasks may be cleaned up after their retention window.') from err
+            raise
+        status = result.get('status')
+        if status == 'succeeded':
+            save_all_outputs(result.get('outputs'), out_dir, model_tag)
+            if result.get('cost') is not None:
+                log(f'cost: {result["cost"]} credits')
+            return
+        if status == 'failed':
+            raise CliError(f'[task] {task_id} failed: {result.get("error") or "unknown error"}')
+        elapsed = round(time.monotonic() - started)
+        log(f'  [{now_stamp()}] status={status or "running"} elapsed={elapsed}s')
+        if elapsed >= timeout:
+            raise CliError(
+                f'[task] timed out after {timeout}s (task is still running server-side).\n'
+                f'Resume later with:\n  poll --task-id {task_id} -o {out_dir}', exit_code=2)
+        time.sleep(interval)
+
+
+def cmd_task(args):
+    auth = require_api_key()
+    params = build_params(args.p, args.params_json)
+    log(f'> submitting task model={args.model} ...')
+    result = request('/api/v1/tasks', method='POST', body={'model': args.model, 'params': params},
+                     auth=auth, timeout=120)
+    task_id = result.get('task_id')
+    if not task_id:
+        raise CliError(f'[api] task submit returned no task_id: {json.dumps(result)[:300]}')
+    if args.no_wait:
+        log(f'task_id: {task_id}')
+        log(f'resume with:\n  poll --task-id {task_id} -o {args.out}')
+        return
+    log(f'task_id: {task_id} (polling every few seconds, video can take minutes)')
+    poll_until_terminal(task_id, auth, args, args.out, args.model)
+
+
+def cmd_poll(args):
+    auth = require_api_key()
+    poll_until_terminal(args.task_id, auth, args, args.out, args.task_id)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog='oxwai.py', add_help=True,
+                                     description='Oxwai Media CLI (Python, zero-dependency)')
+    sub = parser.add_subparsers(dest='command', required=True)
+
+    p_models = sub.add_parser('models', help='list models from the public catalog')
+    p_models.add_argument('--json', action='store_true', help='print the full catalog JSON')
+
+    p_gen = sub.add_parser('gen', help='synchronous generation')
+    p_gen.add_argument('-m', '--model', required=True)
+    p_gen.add_argument('-p', dest='p', action='append', metavar='key=value',
+                       help='engine param, repeatable (JSON-parsed when possible)')
+    p_gen.add_argument('--params-json', default=None, help='merge a full JSON object into params')
+    p_gen.add_argument('-o', '--out', default=DEFAULT_OUT_DIR)
+
+    p_task = sub.add_parser('task', help='async generation: submit + poll + download')
+    p_task.add_argument('-m', '--model', required=True)
+    p_task.add_argument('-p', dest='p', action='append', metavar='key=value')
+    p_task.add_argument('--params-json', default=None)
+    p_task.add_argument('-o', '--out', default=DEFAULT_OUT_DIR)
+    p_task.add_argument('--no-wait', action='store_true', help='submit only, print task id')
+    p_task.add_argument('--interval', type=int, default=DEFAULT_POLL_INTERVAL)
+    p_task.add_argument('--timeout', type=int, default=DEFAULT_TASK_TIMEOUT)
+
+    p_poll = sub.add_parser('poll', help='resume polling an existing task')
+    p_poll.add_argument('--task-id', required=True)
+    p_poll.add_argument('-o', '--out', default=DEFAULT_OUT_DIR)
+    p_poll.add_argument('--interval', type=int, default=DEFAULT_POLL_INTERVAL)
+    p_poll.add_argument('--timeout', type=int, default=DEFAULT_TASK_TIMEOUT)
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
+    try:
+        if args.command == 'models':
+            cmd_models(args)
+        elif args.command == 'gen':
+            cmd_gen(args)
+        elif args.command == 'task':
+            cmd_task(args)
+        elif args.command == 'poll':
+            cmd_poll(args)
+    except CliError as err:
+        die(err)
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == '__main__':
+    main()
