@@ -22,6 +22,8 @@ Each media-model entry in the JSON carries:
 | `cost` | Credits pricing. Some models are priced in tiers (per resolution / duration combination) — read the price table instead of assuming a flat number |
 | `userLevel` | Minimum account level required (403 errors usually mean this) |
 
+The catalog is authoritative for parameter names, enums, input slots, and advertised limits, but it can still overstate a text limit enforced upstream. Use `gen`/`task --dry-run` for local validation. When a verified service limit is missing from the catalog, pass `--max-prompt-chars <n>`; if the service still rejects a prompt with an opaque 400, shorten it materially instead of spending another call to isolate the exact limit.
+
 Grouping/filter metadata (`seriesId`, `vendor`, `type`) is included for browsing; `type` values map to the families below.
 
 ## Model families (`type` field, by generation intent)

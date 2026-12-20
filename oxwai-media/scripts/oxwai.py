@@ -9,6 +9,8 @@ format and exit codes. Use whichever runtime the machine has.
   task -m <model> [-p k=v]...         async task: submit + poll + download
   poll --task-id <id>                 resume polling an existing task
 
+Use --dry-run with gen/task to validate against the catalog without submitting.
+
 Env: OXWAI_MEDIA_API_KEY (required for gen/task/poll), OXWAI_MEDIA_API_BASE (optional).
 """
 
@@ -64,6 +66,9 @@ def now_stamp():
 def hint_for_status(status):
     if status is None:
         return ''
+    if status == 400:
+        return ('Hint: 400 is an application/parameter rejection, not proof of a Cloudflare problem. '
+                'Run a --dry-run, shorten the prompt or remove undocumented params, then try once.')
     if status == 401:
         return 'Hint: OXWAI_MEDIA_API_KEY missing or invalid (must start with ak_).'
     if status == 402:
@@ -134,7 +139,15 @@ def request(path, method='GET', body=None, auth=None, timeout=30):
         detail = ''
         if isinstance(payload, dict):
             detail = payload.get('err') or (payload.get('error') or {}).get('message') or payload.get('message') or ''
-        message = f'[HTTP {err.code}] {code if code is not None else err.code}: {str(detail)[:300]}'
+        if not detail:
+            detail = '(empty response body)'
+        diagnostics = []
+        for name in ('server', 'cf-ray', 'cf-cache-status', 'x-request-id'):
+            value = err.headers.get(name) if hasattr(err, 'headers') else None
+            if value:
+                diagnostics.append(f'{name}={value}')
+        suffix = f' ({", ".join(diagnostics)})' if diagnostics else ''
+        message = f'[HTTP {err.code}] {code if code is not None else err.code}: {str(detail)[:300]}{suffix}'
         raise CliError(message, exit_code=1, http_status=err.code) from err
     except urllib.error.URLError as err:
         raise CliError(f'[network] Cannot reach {url}: {err.reason}', exit_code=1) from err
@@ -222,10 +235,22 @@ def save_all_outputs(outputs, out_dir, model):
     os.makedirs(out_dir, exist_ok=True)
     paths = []
     for i, item in enumerate(items):
-        file_path = save_output(item, i, out_dir, model)
-        paths.append(file_path)
-        duration = f' ({item.get("duration")}s)' if item.get('duration') else ''
-        log(f'  saved: {file_path}{duration}')
+        try:
+            file_path = save_output(item, i, out_dir, model)
+            paths.append(file_path)
+            duration = f' ({item.get("duration")}s)' if item.get('duration') else ''
+            log(f'  saved: {file_path}{duration}')
+        except Exception as err:
+            # Generation is already billed at this point; retain the signed URL.
+            source = str(item.get('source') or item.get('url') or '')
+            stamp = format(time.time_ns() // 1_000_000, 'x')
+            ref_path = os.path.abspath(os.path.join(
+                out_dir, f'{safe_model_tag(model)}-{stamp}-{i + 1}.failed-source.txt'))
+            if source:
+                with open(ref_path, 'w', encoding='utf-8') as fh:
+                    fh.write(source + '\n')
+            detail = f'{err}\nOutput source saved for immediate retry: {ref_path}' if source else str(err)
+            raise CliError(f'[output] {detail}') from err
     return paths
 
 
@@ -252,21 +277,109 @@ def unwrap_envelope(payload):
     return payload
 
 
+def fetch_catalog(auth=None):
+    if auth:
+        payload = request('/api/v1/models?type=media', auth=auth, timeout=30)
+        if not (isinstance(payload, dict) and payload.get('object') == 'list'
+                and isinstance(payload.get('data'), list)):
+            return payload
+        sys.stderr.write('note: this server does not support ?type=media yet '
+                         '(returned the OpenAI chat list); using the public catalog\n')
+    return request('/api/store/models', timeout=30)
+
+
+def get_model_entry(model, auth=None):
+    items = unwrap_envelope(fetch_catalog(auth))
+    if isinstance(items, list):
+        entries = items
+    else:
+        entries = next((items[key] for key in ('models', 'media', 'llm', 'chat')
+                        if isinstance(items, dict) and isinstance(items.get(key), list)), [])
+    entry = next((item for item in entries if isinstance(item, dict) and item.get('id') == model), None)
+    if entry is None:
+        raise CliError(f'[preflight] model "{model}" is not in the catalog. '
+                       'Run `models --json`, then use the exact id.', exit_code=1, http_status=406)
+    return entry
+
+
+def validate_catalog_params(entry, params):
+    issues = []
+    contracts = entry.get('params') or {}
+    for key, value in params.items():
+        contract = contracts.get(key)
+        if contract is None:
+            issues.append(f'unknown param "{key}"')
+            continue
+        if contract.get('type') == 'string' and not isinstance(value, str):
+            issues.append(f'"{key}" must be a string')
+        if contract.get('type') == 'number' and not isinstance(value, (int, float)):
+            issues.append(f'"{key}" must be a number')
+        if contract.get('type') == 'boolean' and not isinstance(value, bool):
+            issues.append(f'"{key}" must be a boolean')
+        if isinstance(contract.get('enum'), list) and value not in contract['enum']:
+            issues.append(f'"{key}" must be one of {json.dumps(contract["enum"], ensure_ascii=False)}')
+        if contract.get('type') == 'number' and isinstance(value, (int, float)):
+            if contract.get('min') is not None and value < contract['min']:
+                issues.append(f'"{key}" must be >= {contract["min"]}')
+            if contract.get('max') is not None and value > contract['max']:
+                issues.append(f'"{key}" must be <= {contract["max"]}')
+    for key, contract in contracts.items():
+        if contract.get('required') and key not in params:
+            issues.append(f'missing required param "{key}"')
+    return issues
+
+
+def validate_prompt_limit(entry, params, max_prompt_chars):
+    prompt = params.get('prompt')
+    if not isinstance(prompt, str):
+        return []
+    limits = []
+    catalog_limit = (entry.get('limits') or {}).get('promptChars')
+    if isinstance(catalog_limit, (int, float)) and catalog_limit > 0:
+        limits.append(('catalog promptChars', catalog_limit))
+    if max_prompt_chars is not None:
+        limits.append(('--max-prompt-chars', max_prompt_chars))
+    return [
+        f'prompt has {len(prompt)} characters, above {source} limit {limit}'
+        for source, limit in limits
+        if len(prompt) > limit
+    ]
+
+
+def preflight(command, model, params, auth, max_prompt_chars=None):
+    entry = get_model_entry(model, auth)
+    if command == 'gen' and entry.get('taskBased') is True:
+        raise CliError(f'[preflight] {model} is taskBased=true; use `task`, not `gen`.')
+    if command == 'task' and entry.get('taskBased') is False:
+        raise CliError(f'[preflight] {model} is taskBased=false; use `gen`, not `task`.')
+    issues = validate_catalog_params(entry, params) + validate_prompt_limit(entry, params, max_prompt_chars)
+    if issues:
+        raise CliError('[preflight] refusing the billable call:\n- ' + '\n- '.join(issues))
+    return entry
+
+
+def redact_params(params):
+    redacted = {}
+    for key, value in params.items():
+        if isinstance(value, str) and value.startswith('data:') and len(value) > 120:
+            redacted[key] = value[:80] + f'...[{len(value)} chars]'
+        else:
+            redacted[key] = value
+    return redacted
+
+
+def print_dry_run(command, entry, params):
+    estimated = summarize_cost_item(entry.get('cost')) or 'unknown'
+    log(f'[dry-run] no billable API call was made; model={entry["id"]} taskBased={entry.get("taskBased")}')
+    log(f'[dry-run] estimated cost: {estimated}')
+    log(json.dumps({'command': command, 'model': entry['id'], 'params': redact_params(params)},
+                   ensure_ascii=False, indent=2))
+
+
 def cmd_models(args):
     # With a key, use the authenticated v1 media catalog; without one, the public catalog
     key = os.environ.get('OXWAI_MEDIA_API_KEY', '').strip()
-    payload = None
-    if key:
-        payload = request('/api/v1/models?type=media', auth=key, timeout=30)
-        # OpenAI-list shape = the server predates ?type=media (type ignored, chat list returned)
-        # — fall back to the public catalog so listing stays correct pre-deployment
-        if payload.get('object') == 'list' and isinstance(payload.get('data'), list):
-            sys.stderr.write('note: this server does not support ?type=media yet '
-                             '(returned the OpenAI chat list); using the public catalog\n')
-            payload = None
-    if payload is None:
-        payload = request('/api/store/models', timeout=30)
-    payload = unwrap_envelope(payload)
+    payload = unwrap_envelope(fetch_catalog(key))
     if args.json:
         log(json.dumps(payload, ensure_ascii=False, indent=2))
         return
@@ -295,14 +408,25 @@ def cmd_models(args):
 
 
 def cmd_gen(args):
-    auth = require_api_key()
+    # Dry-run only needs the public catalog, so it remains usable before the key is configured.
+    auth = (os.environ.get('OXWAI_MEDIA_API_KEY', '').strip() or None) if args.dry_run else require_api_key()
     params = build_params(args.p, args.params_json)
+    entry = preflight('gen', args.model, params, auth, args.max_prompt_chars)
+    if args.dry_run:
+        print_dry_run('gen', entry, params)
+        return
     log(f'> generating (sync) model={args.model} ...')
     result = request('/api/v1/generations', method='POST', body={'model': args.model, 'params': params},
                      auth=auth, timeout=GEN_TIMEOUT)
-    save_all_outputs(result.get('outputs'), args.out, args.model)
-    if result.get('cost') is not None:
-        log(f'cost: {result["cost"]} credits')
+    cost = result.get('cost')
+    try:
+        save_all_outputs(result.get('outputs'), args.out, args.model)
+    except Exception:
+        if cost is not None:
+            log(f'cost: {cost} credits (generation succeeded, download failed)')
+        raise
+    if cost is not None:
+        log(f'cost: {cost} credits')
 
 
 def poll_until_terminal(task_id, auth, args, out_dir, model_tag):
@@ -320,9 +444,15 @@ def poll_until_terminal(task_id, auth, args, out_dir, model_tag):
             raise
         status = result.get('status')
         if status == 'succeeded':
-            save_all_outputs(result.get('outputs'), out_dir, model_tag)
-            if result.get('cost') is not None:
-                log(f'cost: {result["cost"]} credits')
+            cost = result.get('cost')
+            try:
+                save_all_outputs(result.get('outputs'), out_dir, model_tag)
+            except Exception:
+                if cost is not None:
+                    log(f'cost: {cost} credits (task succeeded, download failed)')
+                raise
+            if cost is not None:
+                log(f'cost: {cost} credits')
             return
         if status == 'failed':
             raise CliError(f'[task] {task_id} failed: {result.get("error") or "unknown error"}')
@@ -336,8 +466,12 @@ def poll_until_terminal(task_id, auth, args, out_dir, model_tag):
 
 
 def cmd_task(args):
-    auth = require_api_key()
+    auth = (os.environ.get('OXWAI_MEDIA_API_KEY', '').strip() or None) if args.dry_run else require_api_key()
     params = build_params(args.p, args.params_json)
+    entry = preflight('task', args.model, params, auth, args.max_prompt_chars)
+    if args.dry_run:
+        print_dry_run('task', entry, params)
+        return
     log(f'> submitting task model={args.model} ...')
     result = request('/api/v1/tasks', method='POST', body={'model': args.model, 'params': params},
                      auth=auth, timeout=120)
@@ -371,6 +505,10 @@ def build_parser():
                        help='engine param, repeatable (JSON-parsed when possible)')
     p_gen.add_argument('--params-json', default=None, help='merge a full JSON object into params')
     p_gen.add_argument('-o', '--out', default=DEFAULT_OUT_DIR)
+    p_gen.add_argument('--dry-run', action='store_true',
+                       help='validate against the catalog without a billable call')
+    p_gen.add_argument('--max-prompt-chars', type=int,
+                       help='client-enforced prompt limit when the catalog lacks a real maximum')
 
     p_task = sub.add_parser('task', help='async generation: submit + poll + download')
     p_task.add_argument('-m', '--model', required=True)
@@ -378,6 +516,10 @@ def build_parser():
     p_task.add_argument('--params-json', default=None)
     p_task.add_argument('-o', '--out', default=DEFAULT_OUT_DIR)
     p_task.add_argument('--no-wait', action='store_true', help='submit only, print task id')
+    p_task.add_argument('--dry-run', action='store_true',
+                        help='validate against the catalog without submitting')
+    p_task.add_argument('--max-prompt-chars', type=int,
+                        help='client-enforced prompt limit when the catalog lacks a real maximum')
     p_task.add_argument('--interval', type=int, default=DEFAULT_POLL_INTERVAL)
     p_task.add_argument('--timeout', type=int, default=DEFAULT_TASK_TIMEOUT)
 

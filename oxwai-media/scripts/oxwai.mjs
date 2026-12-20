@@ -39,6 +39,9 @@ const USAGE = `Usage:
       Synchronous generation (image / TTS / music / sound / tools).
       Downloads all outputs to <dir> (default ${DEFAULT_OUT_DIR}) and prints
       local file paths + cost.
+      --dry-run validates against the catalog and prints the request without
+      calling the billable generation endpoint.
+      --max-prompt-chars optionally applies an explicit, model-agnostic limit.
 
   node oxwai.mjs task -m <model> [-p key=value]... [--params-json <json>]
                       [-o <dir>] [--no-wait] [--interval <sec>] [--timeout <sec>]
@@ -59,6 +62,10 @@ Options:
   --params-json <json>  Merge a full JSON object into params (after -p flags).
   -o, --out <dir>    Output directory (default ${DEFAULT_OUT_DIR}, created if missing).
   --json             models: print full catalog JSON.
+  --dry-run          gen/task: validate and print the request; do not submit.
+  --max-prompt-chars <n>  gen/task: reject prompts above this client-enforced
+                     limit. Use only when service guidance or a verified issue
+                     provides a value the catalog does not expose.
 
 Env:
   OXWAI_MEDIA_API_KEY      Required for gen/task/poll. Create one in the Oxwai console
@@ -101,6 +108,7 @@ function parseArgv(argv) {
     const VALUE_FLAGS = new Map([
         ['p', true], ['m', true], ['o', true], ['out', true],
         ['params-json', true], ['task-id', true], ['interval', true], ['timeout', true],
+        ['max-prompt-chars', true],
     ]);
     for (let i = 0; i < rest.length; i += 1) {
         const token = rest[i];
@@ -180,8 +188,13 @@ async function request({ path, method = 'GET', body = null, auth = null, timeout
     }
     if (!res.ok) {
         const errCode = json?.code ?? res.status;
-        const errMsg = json?.err || json?.error?.message || json?.message || text.slice(0, 300);
-        const error = new Error(`[HTTP ${res.status}] ${errCode}: ${errMsg}`);
+        const errMsg = json?.err || json?.error?.message || json?.message || text.slice(0, 300) || '(empty response body)';
+        const diagnostics = ['server', 'cf-ray', 'cf-cache-status', 'x-request-id']
+            .map((name) => [name, res.headers.get(name)])
+            .filter(([, value]) => value)
+            .map(([name, value]) => `${name}=${value}`)
+            .join(' ');
+        const error = new Error(`[HTTP ${res.status}] ${errCode}: ${errMsg}${diagnostics ? ` (${diagnostics})` : ''}`);
         // @ts-ignore — attach status for hint mapping
         error.httpStatus = res.status;
         throw error;
@@ -191,6 +204,9 @@ async function request({ path, method = 'GET', body = null, auth = null, timeout
 
 /** Map HTTP status to an actionable hint for the agent. */
 function hintForStatus(status) {
+    if (status === 400) {
+        return 'Hint: 400 is an application/parameter rejection, not proof of a Cloudflare problem. Run a --dry-run, shorten the prompt or remove undocumented params, then try once.';
+    }
     if (status === 401) return 'Hint: OXWAI_MEDIA_API_KEY missing or invalid (must start with ak_).';
     if (status === 402) return 'Hint: insufficient credits — top up the account, then retry.';
     if (status === 403) return 'Hint: access denied — the account level cannot use this model/api, or the key lacks permission.';
@@ -271,10 +287,19 @@ async function saveAllOutputs(outputs, outDir, model) {
     fs.mkdirSync(path.resolve(outDir), { recursive: true });
     const paths = [];
     for (let i = 0; i < list.length; i += 1) {
-        const p = await saveOutput(list[i], i, outDir, model);
-        paths.push(p);
-        const duration = list[i]?.duration ? ` (${list[i].duration}s)` : '';
-        log(`  saved: ${p}${duration}`);
+        try {
+            const p = await saveOutput(list[i], i, outDir, model);
+            paths.push(p);
+            const duration = list[i]?.duration ? ` (${list[i].duration}s)` : '';
+            log(`  saved: ${p}${duration}`);
+        } catch (err) {
+            // The generation is already billed here. Preserve the signed source
+            // locally so a transient download failure does not lose the result.
+            const source = String(list[i]?.source || list[i]?.url || '');
+            const refFile = path.resolve(outDir, `${safeModelTag(model)}-${Date.now().toString(36)}-${i + 1}.failed-source.txt`);
+            if (source) fs.writeFileSync(refFile, `${source}\n`);
+            throw new Error(`${String(err?.message || err)}${source ? `\nOutput source saved for immediate retry: ${refFile}` : ''}`);
+        }
     }
     return paths;
 }
@@ -309,6 +334,121 @@ function fail(err) {
     die(1, `${String(err?.message || err)}${hint ? `\n${hint}` : ''}`);
 }
 
+async function fetchCatalog(auth = null) {
+    if (auth) {
+        const json = await request({ path: '/api/v1/models?type=media', auth });
+        if (!(json?.object === 'list' && Array.isArray(json?.data))) return json;
+        process.stderr.write('note: this server does not support ?type=media yet (returned the OpenAI chat list); using the public catalog\n');
+    }
+    return request({ path: '/api/store/models' });
+}
+
+function catalogItems(json) {
+    return ['models', 'media', 'llm', 'chat']
+        .map((key) => json?.[key])
+        .find(Array.isArray) || (Array.isArray(json) ? json : null);
+}
+
+function unwrapCatalog(json) {
+    if (json && typeof json === 'object' && !Array.isArray(json) && 'data' in json && 'code' in json) {
+        json = json.data ?? {};
+    }
+    return json;
+}
+
+async function getModelEntry(model, auth = null) {
+    const items = catalogItems(unwrapCatalog(await fetchCatalog(auth)));
+    const entry = items?.find((item) => item?.id === model);
+    if (!entry) {
+        const error = new Error(`[preflight] model "${model}" is not in the catalog. Run \`models --json\`, then use the exact id.`);
+        error.httpStatus = 406;
+        throw error;
+    }
+    return entry;
+}
+
+function validateCatalogParams(entry, params) {
+    const issues = [];
+    const contracts = entry?.params || {};
+    for (const [key, value] of Object.entries(params)) {
+        const contract = contracts[key];
+        if (!contract) {
+            issues.push(`unknown param "${key}"`);
+            continue;
+        }
+        if (contract.type === 'string' && typeof value !== 'string') issues.push(`"${key}" must be a string`);
+        if (contract.type === 'number' && typeof value !== 'number') issues.push(`"${key}" must be a number`);
+        if (contract.type === 'boolean' && typeof value !== 'boolean') issues.push(`"${key}" must be a boolean`);
+        if (Array.isArray(contract.enum) && !contract.enum.some((choice) => choice === value)) {
+            issues.push(`"${key}" must be one of ${JSON.stringify(contract.enum)}`);
+        }
+        if (contract.type === 'number' && typeof value === 'number') {
+            if (contract.min !== undefined && value < contract.min) issues.push(`"${key}" must be >= ${contract.min}`);
+            if (contract.max !== undefined && value > contract.max) issues.push(`"${key}" must be <= ${contract.max}`);
+        }
+    }
+    for (const [key, contract] of Object.entries(contracts)) {
+        if (contract?.required && params[key] === undefined) issues.push(`missing required param "${key}"`);
+    }
+    return issues;
+}
+
+function validatePromptLimit(entry, params, maxPromptChars) {
+    const prompt = params?.prompt;
+    if (typeof prompt !== 'string') return [];
+    const limits = [];
+    const catalogLimit = Number(entry?.limits?.promptChars);
+    if (Number.isFinite(catalogLimit) && catalogLimit > 0) {
+        limits.push({ source: 'catalog promptChars', value: catalogLimit });
+    }
+    if (maxPromptChars !== undefined) {
+        limits.push({ source: '--max-prompt-chars', value: maxPromptChars });
+    }
+    return limits
+        .filter((limit) => prompt.length > limit.value)
+        .map((limit) => `prompt has ${prompt.length} characters, above ${limit.source} limit ${limit.value}`);
+}
+
+async function preflight(command, model, params, auth, { maxPromptChars } = {}) {
+    const entry = await getModelEntry(model, auth);
+    if (command === 'gen' && entry?.taskBased === true) {
+        throw new Error(`[preflight] ${model} is taskBased=true; use \`task\`, not \`gen\`.`);
+    }
+    if (command === 'task' && entry?.taskBased === false) {
+        throw new Error(`[preflight] ${model} is taskBased=false; use \`gen\`, not \`task\`.`);
+    }
+    const issues = [
+        ...validateCatalogParams(entry, params),
+        ...validatePromptLimit(entry, params, maxPromptChars),
+    ];
+    if (issues.length) {
+        throw new Error(`[preflight] refusing the billable call:\n- ${issues.join('\n- ')}`);
+    }
+    return entry;
+}
+
+function printDryRun(command, entry, params) {
+    const safeParams = Object.fromEntries(Object.entries(params).map(([key, value]) => [
+        key,
+        typeof value === 'string' && value.startsWith('data:') && value.length > 120
+            ? `${value.slice(0, 80)}...[${value.length} chars]`
+            : value,
+    ]));
+    log(`[dry-run] no billable API call was made; model=${entry.id} taskBased=${entry.taskBased}`);
+    log(`[dry-run] estimated cost: ${summarizeCostItem(entry.cost) || 'unknown'}`);
+    log(JSON.stringify({ command, model: entry.id, params: safeParams }, null, 2));
+}
+
+function promptLimitOption(flags) {
+    const raw = flags.get('max-prompt-chars')?.[0];
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value <= 0) {
+        die(2, `--max-prompt-chars must be a positive integer (got "${raw}")`);
+    }
+    return value;
+}
+
 /* ---------------- commands ---------------- */
 
 /** Compact one-line cost summary for a catalog entry's cost field. */
@@ -332,23 +472,7 @@ function summarizeCostItem(cost) {
 async function cmdModels(flags) {
     // With a key, use the authenticated v1 media catalog; without one, the public catalog
     const apiKey = (process.env.OXWAI_MEDIA_API_KEY || '').trim();
-    let json = null;
-    if (apiKey) {
-        json = await request({ path: '/api/v1/models?type=media', auth: apiKey });
-        // OpenAI-list shape = the server predates ?type=media (type ignored, chat list returned)
-        // — fall back to the public catalog so listing stays correct pre-deployment
-        if (json?.object === 'list' && Array.isArray(json?.data)) {
-            process.stderr.write('note: this server does not support ?type=media yet (returned the OpenAI chat list); using the public catalog\n');
-            json = null;
-        }
-    }
-    if (!json) {
-        json = await request({ path: '/api/store/models' });
-    }
-    // the public /api/store/* response carries the {code,time,data} envelope (v1 is raw) — unwrap it
-    if (json && typeof json === 'object' && !Array.isArray(json) && 'data' in json && 'code' in json) {
-        json = json.data ?? {};
-    }
+    const json = unwrapCatalog(await fetchCatalog(apiKey));
     if (flags.has('json')) {
         log(JSON.stringify(json, null, 2));
         return;
@@ -390,11 +514,19 @@ async function submitTask(model, params, auth) {
 }
 
 async function cmdGen(flags) {
-    const auth = requireApiKey();
+    // Dry-run only needs the public catalog, so it remains usable before the key is configured.
+    const auth = flags.has('dry-run') ? (process.env.OXWAI_MEDIA_API_KEY || '').trim() || null : requireApiKey();
     const model = flags.get('m')?.[0];
     if (!model) die(2, 'gen requires -m <model> (run `models` to list ids)');
     const params = buildParams(flags);
     const outDir = flags.get('o')?.[0] || flags.get('out')?.[0] || DEFAULT_OUT_DIR;
+    const entry = await preflight('gen', model, params, auth, {
+        maxPromptChars: promptLimitOption(flags),
+    });
+    if (flags.has('dry-run')) {
+        printDryRun('gen', entry, params);
+        return;
+    }
     log(`> generating (sync) model=${model} ...`);
     const result = await request({
         path: '/api/v1/generations',
@@ -403,8 +535,14 @@ async function cmdGen(flags) {
         auth,
         timeoutMs: GEN_TIMEOUT,
     });
-    await saveAllOutputs(result?.outputs, outDir, model);
-    if (result?.cost !== undefined) log(`cost: ${result.cost} credits`);
+    const cost = result?.cost;
+    try {
+        await saveAllOutputs(result?.outputs, outDir, model);
+    } catch (err) {
+        if (cost !== undefined) log(`cost: ${cost} credits (generation succeeded, download failed)`);
+        throw err;
+    }
+    if (cost !== undefined) log(`cost: ${cost} credits`);
 }
 
 async function pollUntilTerminal(taskId, auth, flags, outDir, model) {
@@ -424,8 +562,14 @@ async function pollUntilTerminal(taskId, auth, flags, outDir, model) {
         }
         const status = result?.status;
         if (status === 'succeeded') {
-            await saveAllOutputs(result?.outputs, outDir, model || taskId);
-            if (result?.cost !== undefined) log(`cost: ${result.cost} credits`);
+            const cost = result?.cost;
+            try {
+                await saveAllOutputs(result?.outputs, outDir, model || taskId);
+            } catch (err) {
+                if (cost !== undefined) log(`cost: ${cost} credits (task succeeded, download failed)`);
+                throw err;
+            }
+            if (cost !== undefined) log(`cost: ${cost} credits`);
             return;
         }
         if (status === 'failed') {
@@ -441,12 +585,19 @@ async function pollUntilTerminal(taskId, auth, flags, outDir, model) {
 }
 
 async function cmdTask(flags) {
-    const auth = requireApiKey();
+    const auth = flags.has('dry-run') ? (process.env.OXWAI_MEDIA_API_KEY || '').trim() || null : requireApiKey();
     const model = flags.get('m')?.[0];
     if (!model) die(2, 'task requires -m <model> (run `models` to list ids)');
     const params = buildParams(flags);
     const outDir = flags.get('o')?.[0] || flags.get('out')?.[0] || DEFAULT_OUT_DIR;
     const noWait = (flags.get('no-wait')?.[0] || '') === 'true';
+    const entry = await preflight('task', model, params, auth, {
+        maxPromptChars: promptLimitOption(flags),
+    });
+    if (flags.has('dry-run')) {
+        printDryRun('task', entry, params);
+        return;
+    }
     log(`> submitting task model=${model} ...`);
     const taskId = await submitTask(model, params, auth);
     if (noWait) {

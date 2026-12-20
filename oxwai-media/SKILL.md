@@ -15,7 +15,7 @@ One API key, all media generation: images (text-to-image, image-to-image), video
 
 ## Pick a runner (once, at the start)
 
-The skill ships three interchangeable runners with identical commands, flags, output format and exit codes. Detect what the machine has, use that one for the whole session:
+The skill ships three runners with the same core commands and output format. Node and Python also perform paid-call preflight and support `--dry-run`; the POSIX sh + curl fallback is degraded. Detect what the machine has, use that one for the whole session:
 
 1. Node.js >= 18 → `node scripts/oxwai.mjs ...`
 2. Python >= 3.8 → `python3 scripts/oxwai.py ...`
@@ -29,8 +29,8 @@ All examples below use the node runner — substitute the runner you picked.
 
 1. **Pick a model.** Run `node scripts/oxwai.mjs models` for a quick id list. For an unfamiliar model id, run `node scripts/oxwai.mjs models --json` and read that model's entry: its `params` object IS the parameter contract, and it also carries modes, limits, and cost. See [references/models.md](references/models.md) for the model families and selection guidance.
 2. **Choose sync vs async by the `taskBased` field.** In the catalog JSON every model entry carries `taskBased`: `true` → use `task` (returns a task id; the CLI polls to completion and downloads for you), `false` → use `gen` (returns results in one call). Do NOT guess by model type — the catalog mixes both (e.g. many image models are task-based).
-3. **Build params.** Pass each engine param with repeatable `-p key=value` (values auto-parse as JSON) or one `--params-json '<json>'`. Reference images / audio inputs must be **public URLs or base64 data URLs** — if the user provides a local file, read it, base64-encode it, and pass a data URL (keep it reasonable in size). The input-slot keys (e.g. `image_urls`) come from the model entry's `inputFiles` field in the catalog.
-4. **Generate, then deliver.** The CLI downloads every output to the output dir (default `./oxwai-outputs/`, override with `-o`) and prints each local file path plus the credits cost. Show the user the local paths (and the cost); embed/preview the files when the environment supports it.
+3. **Build and validate params.** Pass each engine param with repeatable `-p key=value` (values auto-parse as JSON) or one `--params-json '<json>'`. Reference images / audio inputs must be **public URLs or base64 data URLs** — if the user provides a local file, read it, base64-encode it, and pass a data URL (keep it reasonable in size). The input-slot keys (e.g. `image_urls`) come from the model entry's `inputFiles` field in the catalog. With Node or Python, run the same `gen`/`task` command with `--dry-run` first; it reads the catalog and rejects unknown parameters, wrong enums/ranges, or the wrong sync/async command **without a billable call**. When service guidance or a verified incident provides a prompt cap missing from the catalog, add `--max-prompt-chars <n>`.
+4. **Generate, then deliver.** Remove `--dry-run` and call the CLI once. It downloads every output to the output dir (default `./oxwai-outputs/`, override with `-o`) and prints each local file path plus the credits cost. Show the user the local paths (and the cost); embed/preview the files when the environment supports it.
 
 ## Commands
 
@@ -47,6 +47,12 @@ node scripts/oxwai.mjs task -m <model> [-p key=value]... [--params-json '<json>'
 
 # Resume polling a submitted task (e.g. after a timeout) and download outputs
 node scripts/oxwai.mjs poll --task-id <id> [-o <dir>]
+
+# Preflight a paid image call without submitting it
+node scripts/oxwai.mjs gen -m seedream-5.0-flash -p prompt="compact but concrete prompt" -p aspect_ratio="3:2" --dry-run
+
+# Add an explicit cap only when the catalog omits a verified service limit
+node scripts/oxwai.mjs gen -m seedream-5.0-flash -p prompt="compact but concrete prompt" -p aspect_ratio="3:2" --max-prompt-chars 45 --dry-run
 ```
 
 Examples:
@@ -70,6 +76,7 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 
 | Signal | Meaning | What to do |
 |---|---|---|
+| 400 | Application/parameter rejection | Do **not** use the same paid request to debug. Run `--dry-run`, shorten the prompt, and remove params not in the catalog. Cloudflare headers only prove the proxy is present; they do not prove Cloudflare created the 400. |
 | 401 / missing key | `OXWAI_MEDIA_API_KEY` absent or invalid | Ask the user for a valid `ak_...` key |
 | 402 | Insufficient credits | Tell the user to top up, then retry |
 | 403 | Account level too low for this model/api, or key lacks permission | Suggest a lower-tier model from the catalog, or ask the user to upgrade |
@@ -82,6 +89,8 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 ## Important rules
 
 - **Outputs expire.** The API is zero-storage: output URLs are short-lived upstream URLs. Only the local files downloaded by the CLI are durable — never hand users a raw output URL.
-- **Billing.** Sync `gen` charges per successful call. `task` uses two-phase billing (hold on submit, settle at terminal state); **failed tasks are not charged**. Report the printed cost to the user.
+- **Billing.** Sync `gen` charges per successful call. `task` uses two-phase billing (hold on submit, settle at terminal state); **failed tasks are not charged**. Report the printed cost to the user. If a generation succeeds but download fails, the CLI prints the cost and saves the signed source in a `.failed-source.txt` file for an immediate retry — do not submit a duplicate solely because the first download failed.
+- **Debug without spending.** Never probe a billable endpoint with raw `curl`/`fetch`. Use `--dry-run`, then make one intentional generation call. Reconcile store billing by successful request IDs, not by counting every rejected 400.
 - **Video takes minutes.** Keep `task` polling as-is; do not submit duplicates while one is running. If the user asks for several clips, submit them as separate sequential commands.
 - **Prompt quality matters.** For image and video models, write rich, concrete prompts (subject, framing, lighting, motion, style, mood). When the user is vague, make tasteful cinematic choices rather than asking many questions.
+- **Prompt limits can lag the catalog.** A catalog description may advertise more space than the service enforces. For example, Seedream 5.0 Flash advertised 300 CJK chars, but longer prompts returned an opaque 400 after a 45-char CJK prompt succeeded. Until its catalog exposes the real maximum, pass `--max-prompt-chars 45` for that model and compress the prompt if preflight rejects it. Do not probe an unknown limit with billable calls.
