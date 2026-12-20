@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MV 片段对齐工具</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+::-webkit-scrollbar { display:none; }
+* { scrollbar-width:none; }
+html, body { height:100%; overflow:hidden; }
+body { font-family:'PingFang SC','Microsoft YaHei',sans-serif; background:#1a1a2e; color:#e0e0e0; display:flex; flex-direction:column; }
+.header { flex:none; background:#16213e; padding:12px 20px; display:flex; align-items:center; gap:16px; border-bottom:1px solid #0f3460; }
+.header h1 { font-size:18px; color:#e94560; }
+.header .info { font-size:12px; color:#a0a0b0; }
+.transport { display:flex; align-items:center; gap:8px; margin-left:auto; }
+.btn { background:#e94560; color:#fff; border:none; padding:6px 14px; border-radius:4px; cursor:pointer; font-size:13px; }
+.btn:hover { background:#c73950; }
+.btn.secondary { background:#0f3460; }
+.btn.secondary:hover { background:#1a1a5e; }
+.btn:disabled { opacity:0.4; cursor:default; }
+.main { display:flex; flex:1; min-height:0; }
+.left-panel { width:240px; background:#16213e; border-right:1px solid #0f3460; overflow-y:auto; padding:12px; }
+.left-panel h3 { font-size:14px; color:#e94560; margin-bottom:8px; }
+.seg-list { display:flex; flex-direction:column; gap:4px; }
+.seg-item { padding:6px 10px; background:#0f3460; border-radius:4px; cursor:pointer; font-size:12px; transition:background 0.15s; border-left:3px solid transparent; }
+.seg-item:hover { background:#1a1a5e; }
+.seg-item.active { background:#1a1a5e; border-left-color:#e94560; }
+.seg-item .seg-name { font-weight:bold; color:#fff; }
+.seg-item .seg-info { color:#888; font-size:11px; margin-top:2px; }
+.right-panel { flex:1; min-width:0; display:flex; flex-direction:column; overflow:hidden; }
+.preview-area { flex:1; min-height:120px; background:#000; display:flex; align-items:center; justify-content:center; position:relative; container-type:size; }
+.preview-area video { max-height:100%; max-width:100%; }
+.preview-overlay { position:absolute; top:8px; left:8px; background:rgba(0,0,0,0.7); padding:4px 10px; border-radius:4px; font-size:12px; color:#fff; }
+#playOverlayBtn { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:68px; height:68px; border-radius:50%; border:none; background:rgba(233,69,96,0.88); color:#fff; font-size:26px; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center; opacity:0; transition:opacity 0.18s ease, background 0.15s, transform 0.15s; box-shadow:0 6px 24px rgba(0,0,0,0.55); z-index:15; padding-left:4px; }
+#playOverlayBtn:hover { background:#e94560; transform:translate(-50%,-50%) scale(1.06); }
+.preview-area:hover #playOverlayBtn { opacity:1; }
+.subtitle-overlay { position:absolute; left:0; right:0; bottom:31px; bottom:10.4cqh; text-align:center; pointer-events:none; padding:0 24px; }
+.subtitle-overlay span { display:inline-block; font-family:'PingFang SC','Microsoft YaHei',sans-serif; font-size:16px; font-size:5.2cqh; font-weight:700; color:#fff; line-height:1.35; white-space:pre-wrap; text-shadow:0 0 3px #000, 0 0 6px #000, 1.3px 1.3px 1px rgba(0,0,0,0.95), -1.3px -1.3px 1px rgba(0,0,0,0.95); }
+.timeline-area { height:150px; flex:none; position:relative; overflow:hidden; }
+#waveformCanvas { position:absolute; top:0; left:0; width:100%; height:100%; cursor:default; }
+#segCanvas { position:absolute; top:0; left:0; width:100%; height:100%; cursor:default; }
+.playhead-line { position:absolute; top:0; bottom:0; width:2px; background:#e94560; pointer-events:none; z-index:10; }
+#dragTip { position:absolute; top:8px; background:rgba(233,69,96,0.95); color:#fff; padding:3px 10px; border-radius:3px; font-size:11px; font-family:Menlo,monospace; pointer-events:none; z-index:20; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.5); }
+.time-ruler { height:24px; background:#0f3460; position:relative; font-size:10px; color:#888; }
+.time-ruler .tick { position:absolute; top:0; height:100%; display:flex; align-items:center; padding-left:4px; border-left:1px solid #444; }
+.controls-panel { padding:10px 16px; background:#16213e; border-top:1px solid #0f3460; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.controls-panel label { color:#a0a0b0; font-size:12px; }
+.controls-panel input[type=number] { width:92px; background:#0f3460; color:#fff; border:1px solid #333; padding:4px 6px; border-radius:3px; font-size:12px; }
+.sel-chip { background:#e94560; color:#fff; font-weight:bold; padding:3px 10px; border-radius:4px; font-size:13px; min-width:48px; text-align:center; }
+.sel-name { color:#fff; font-size:13px; min-width:120px; }
+.use-dur { color:#a0a0b0; font-size:12px; }
+.use-dur b { color:#e94560; }
+#storageInfo { margin-left:auto; font-size:12px; color:#7fce7f; }
+.zoom-controls { position:relative; display:flex; gap:4px; align-items:center; padding:4px 12px; background:#0f3460; }
+#rowPlayBtn { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:34px; height:30px; border:none; background:transparent; color:#fff; font-size:19px; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center; padding-left:2px; z-index:12; }
+#rowPlayBtn:hover { color:#e94560; transform:translate(-50%,-50%) scale(1.18); }
+.zoom-controls button { background:#333; color:#fff; border:none; padding:2px 8px; border-radius:3px; cursor:pointer; font-size:12px; }
+.zoom-controls span { color:#888; font-size:11px; }
+.selected-info { display:none; }
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>片段对齐工具</h1>
+  <span class="info">拖拽片段调整位置 · 拖拽边缘裁剪 · 空格播放 · E 键保存（刷新自动载入）</span>
+  <div class="transport">
+    <span id="storageInfo">尚无存档（保存后刷新自动载入）</span>
+  </div>
+  <button class="btn" id="saveBtn" style="margin-left:12px;" onclick="saveAlignment()">💾 保存对齐</button>
+  <button class="btn secondary" id="assembleBtn" onclick="assembleVideo()">🎬 合成视频</button>
+</div>
+<div class="main">
+  <div class="left-panel">
+    <h3>片段列表（点击选中）</h3>
+    <div class="seg-list" id="segList"></div>
+  </div>
+  <div class="right-panel">
+    <div class="preview-area">
+      <video id="previewVideo" muted preload="auto"></video>
+      <button id="playOverlayBtn" onclick="togglePlay()" title="播放/暂停（空格）">▶</button>
+      <div class="preview-overlay" id="previewLabel">—</div>
+      <div class="subtitle-overlay" id="subtitleOverlay" style="display:none;"><span id="subtitleText"></span></div>
+    </div>
+    <div class="zoom-controls">
+      <button onclick="zoomIn()">+</button>
+      <button onclick="zoomOut()">−</button>
+      <span id="zoomLabel">缩放: 6 px/s</span>
+      <button onclick="fitAll()">适配全曲</button>
+      <span id="timeDisplay" style="margin-left:auto;color:#e94560;font-weight:bold;min-width:80px;text-align:right;font-family:Menlo,monospace;">00:00.000</span>
+      <button id="rowPlayBtn" onclick="togglePlay()" title="播放/暂停（空格）">▶</button>
+    </div>
+    <div class="time-ruler" id="timeRuler"></div>
+    <div class="timeline-area" id="timelineArea">
+      <canvas id="waveformCanvas"></canvas>
+      <canvas id="segCanvas"></canvas>
+      <div class="playhead-line" id="playheadLine" style="left:0;"></div>
+      <div id="dragTip" style="display:none;"></div>
+    </div>
+    <div class="controls-panel">
+      <span class="sel-chip" id="selId">—</span>
+      <span class="sel-name" id="selName">未选中片段</span>
+      <label title="该段画面在歌曲时间轴上开始播放的时刻（拖整块或 ←/→ 调整）">视频起始点</label>
+      <input type="number" id="inpAudioStart" step="0.04" onchange="onNumChange('audio_start', this.value)">
+      <label title="视频文件内开始使用的位置（拖左边缘或 Q/A 调整，右边缘保持不动）">视频入点</label>
+      <input type="number" id="inpClipStart" step="0.04" onchange="onNumChange('clip_start', this.value)">
+      <label title="视频文件内结束使用的位置（拖右边缘或 W/S 调整，左边缘保持不动）">视频出点</label>
+      <input type="number" id="inpClipEnd" step="0.04" onchange="onNumChange('clip_end', this.value)">
+      <label>视频结束点</label>
+      <span class="use-dur"><b id="selVideoEnd">—</b></span>
+      <span class="use-dur">时长 <b id="selUseDur">—</b></span>
+      <span id="storageInfo">尚无存档（保存后刷新自动载入）</span>
+    </div>
+  </div>
+</div>
+<script>
+// ===== 数据 =====
+// 换歌/换项目时需改：SONG_FILE、SONG_DURATION、SEGMENTS 表、SRT 路径、audio_peaks.json
+const SONG_FILE = '../谁懂生死关口.mp3';  // 原曲相对路径（页面位于 对齐工具/ 子目录）
+const SEGMENTS = [
+  {id:"S01", name:"前奏｜深圳夜景", nominal_start:0.000, nominal_end:12.208, video:"../MV 制作分段/001_01 前奏｜深圳夜景/S01_量产.mp4", video_dur:12.208, type:"inst"},
+  {id:"S02a", name:"主歌一上", nominal_start:12.208, nominal_end:23.583, video:"../MV 制作分段/002_02 主歌一｜深夜守系统/S02a_量产.mp4", video_dur:11.375, type:"vocal"},
+  {id:"S02b", name:"主歌一下", nominal_start:23.583, nominal_end:35.292, video:"../MV 制作分段/002_02 主歌一｜深夜守系统/S02b_量产.mp4", video_dur:11.708, type:"vocal"},
+  {id:"S03a", name:"主歌二上", nominal_start:35.292, nominal_end:46.400, video:"../MV 制作分段/003_03 主歌二｜主管空降/S03a_量产.mp4", video_dur:11.125, type:"vocal"},
+  {id:"S03b", name:"主歌二下", nominal_start:46.400, nominal_end:58.208, video:"../MV 制作分段/003_03 主歌二｜主管空降/S03b_量产r2.mp4", video_dur:11.833, type:"vocal"},
+  {id:"S04", name:"离职｜放下工牌", nominal_start:58.208, nominal_end:69.583, video:"../MV 制作分段/004_04 离职｜放下工牌/S04_量产.mp4", video_dur:11.375, type:"vocal"},
+  {id:"S05a", name:"副歌上｜删掉一行", nominal_start:69.583, nominal_end:81.833, video:"../MV 制作分段/005_05 副歌｜删掉一行/S05a_量产.mp4", video_dur:12.250, type:"vocal"},
+  {id:"S05b", name:"副歌下｜删掉一行", nominal_start:81.833, nominal_end:93.208, video:"../MV 制作分段/005_05 副歌｜删掉一行/S05b_量产.mp4", video_dur:11.375, type:"vocal"},
+  {id:"S06a", name:"桥段｜凌晨告警", nominal_start:93.208, nominal_end:105.000, video:"../MV 制作分段/006_06 桥段｜凌晨告警/S06a_量产.mp4", video_dur:11.792, type:"vocal"},
+  {id:"S06b", name:"桥段｜电话对白", nominal_start:105.000, nominal_end:116.208, video:"../MV 制作分段/006_06 桥段｜凌晨告警/S06b_量产.mp4", video_dur:11.208, type:"vocal"},
+  {id:"S07", name:"间奏｜屏内定格", nominal_start:116.208, nominal_end:127.583, video:"../MV 制作分段/007_07 间奏｜屏内定格/S07_量产.mp4", video_dur:11.375, type:"inst"},
+  {id:"S08a", name:"高潮上｜追光全亮", nominal_start:127.583, nominal_end:140.000, video:"../MV 制作分段/008_08 高潮｜追光全亮/S08a_量产r2.mp4", video_dur:13.000, type:"vocal"},
+  {id:"S08b", name:"高潮下｜裂纹止息", nominal_start:140.000, nominal_end:150.708, preroll:139.000, video:"../MV 制作分段/008_08 高潮｜追光全亮/S08b_量产r2.mp4", video_dur:13.000, type:"vocal"},
+  {id:"S09a", name:"终段上｜拒绝返聘", nominal_start:150.708, nominal_end:162.792, preroll:150.200, video:"../MV 制作分段/009_09 终段｜拒绝返聘/S09a_量产r2.mp4", video_dur:13.000, type:"vocal"},
+  {id:"S09b", name:"终段下｜推回邀约", nominal_start:162.792, nominal_end:173.458, preroll:162.300, video:"../MV 制作分段/009_09 终段｜拒绝返聘/S09b_量产r2.mp4", video_dur:12.000, type:"vocal"},
+  {id:"S10aA", name:"尾声上｜风口与人心", nominal_start:173.458, nominal_end:181.500, video:"../MV 制作分段/010_10 尾声｜删掉文档/S10aA_量产.mp4", video_dur:8.042, type:"vocal"},
+  {id:"S10aB", name:"尾声下｜等你回头", nominal_start:181.148, nominal_end:185.856, video:"../MV 制作分段/010_10 尾声｜删掉文档/S10aB_量产.mp4", video_dur:4.708, type:"vocal"},
+  {id:"S10b", name:"尾奏｜渐黑收尾", nominal_start:186.208, nominal_end:199.992, video:"../MV 制作分段/010_10 尾声｜删掉文档/S10b_量产.mp4", video_dur:13.792, type:"inst"},
+];
+
+// 用户可调整状态（初始 = 标称值）
+const state = SEGMENTS.map(s => {
+  const cin = s.preroll ? +(s.nominal_start - s.preroll).toFixed(4) : 0;               // 预滚段：入点吸收预滚偏移
+  const cout = Math.min(s.video_dur, cin + (s.nominal_end - s.nominal_start));        // 出点=入点+段长
+  return { id: s.id, clip_start: cin, clip_end: cout, audio_start: s.nominal_start };
+});
+
+const SONG_DURATION = 199.992;
+let zoom = 6; // px per second
+let scrollX = 0;
+let playhead = 0;
+let isPlaying = false;
+let selectedIdx = -1;
+let dragState = null;
+let lastAutoSeg = -1;
+let audioBuffer = null;
+let audioSource = null;
+let audioCtx = null;
+let playStartTime = 0;
+let playStartOffset = 0;
+
+const WAVE_CANVAS = document.getElementById('waveformCanvas');
+const SEG_CANVAS = document.getElementById('segCanvas');
+const TIMELINE_AREA = document.getElementById('timelineArea');
+const PLAYHEAD = document.getElementById('playheadLine');
+const PREVIEW_VIDEO = document.getElementById('previewVideo');
+
+// ===== 字幕加载（SRT 固定于原曲时间轴，与片段对齐无关）=====
+let SUBTITLES = [];
+fetch('../完整MV/完整MV.srt').then(r => r.text()).then(txt => {
+  SUBTITLES = parseSRT(txt);
+  drawSegments();
+  updateSubtitleOverlay(playhead);
+});
+function parseSRT(txt) {
+  txt = txt.replace(/^\uFEFF/, '');
+  const cues = [];
+  for (const b of txt.split(/\r?\n\r?\n/)) {
+    const lines = b.split(/\r?\n/).filter(l => l.trim() !== '');
+    const tm = lines.find(l => l.includes('-->'));
+    if (!tm) continue;
+    const m = tm.match(/(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)/);
+    if (!m) continue;
+    const start = +m[1]*3600 + +m[2]*60 + +m[3] + +m[4]/1000;
+    const end = +m[5]*3600 + +m[6]*60 + +m[7] + +m[8]/1000;
+    const text = lines.slice(lines.indexOf(tm) + 1).join('\n').trim();
+    if (text) cues.push({ start, end, text });
+  }
+  return cues;
+}
+function updateSubtitleOverlay(t) {
+  const c = SUBTITLES.find(c => t >= c.start && t < c.end) || null;
+  const box = document.getElementById('subtitleOverlay');
+  if (c) { document.getElementById('subtitleText').textContent = c.text; box.style.display = 'block'; }
+  else box.style.display = 'none';
+}
+
+// ===== 波形加载 =====
+let audioPeaks = null;
+let PEAK_RATE = 24; // peaks per second（加载后按真实时长校准）
+fetch('audio_peaks.json').then(r => r.json()).then(d => {
+  audioPeaks = d.peaks;
+  PEAK_RATE = audioPeaks.length / (d.duration || 199.992);
+  drawAll();
+});
+
+// ===== 初始化 =====
+function init() {
+  buildSegList();
+  resizeCanvases();
+  drawAll();
+  window.addEventListener('resize', () => { resizeCanvases(); drawAll(); });
+}
+
+function resizeCanvases() {
+  const rect = TIMELINE_AREA.getBoundingClientRect();
+  WAVE_CANVAS.width = rect.width;
+  WAVE_CANVAS.height = rect.height;
+  SEG_CANVAS.width = rect.width;
+  SEG_CANVAS.height = rect.height;
+}
+
+function timeToX(t) { return (t - scrollX) * zoom; }
+function xToTime(x) { return x / zoom + scrollX; }
+
+function buildSegList() {
+  const list = document.getElementById('segList');
+  list.innerHTML = '';
+  SEGMENTS.forEach((s, i) => {
+    const div = document.createElement('div');
+    div.className = 'seg-item' + (i === selectedIdx ? ' active' : '');
+    div.innerHTML = `<div class="seg-name">${s.id} ${s.name}</div><div class="seg-info">视频 ${s.video_dur.toFixed(1)}s | 歌曲 ${s.nominal_start.toFixed(1)}-${s.nominal_end.toFixed(1)}s</div>`;
+    div.onclick = () => selectSegment(i, true);
+    list.appendChild(div);
+  });
+}
+
+function selectSegment(i, moveCursor) {
+  selectedIdx = i;
+  buildSegList();
+  const st = state[i];
+  const sg = SEGMENTS[i];
+  document.getElementById('selId').textContent = sg.id;
+  document.getElementById('selName').textContent = sg.name;
+  updateSelInfo();
+  // 选中即把播放头移到该段对齐起点（播放中则跳转播放）
+  if (moveCursor) {
+    const t = Math.max(0, Math.min(SONG_DURATION, st.audio_start));
+    if (isPlaying) { seekPlayback(t); }
+    else { playhead = t; updatePlayhead(); }
+  }
+  ensureSrc(sg);
+  if (!isPlaying) {
+    // 播放头在该段范围内就显示播放头处画面，否则显示入点画面
+    const inSeg = playhead >= st.audio_start && playhead <= st.audio_start + (st.clip_end - st.clip_start);
+    previewSeek(inSeg ? playhead : st.audio_start); // st.audio_start → off = clip_start（入点帧）
+  }
+  document.getElementById('previewLabel').textContent = `${sg.id} ${sg.name}`;
+  drawAll();
+}
+
+// ===== 预览辅助 =====
+let MEDIA_VER = {}; // 素材文件 mtime 版本表（/api/versions），URL 加 ?v= 防替换后吃旧缓存
+function ensureSrc(sg) {
+  const base = encodeURI(sg.video);
+  const ver = MEDIA_VER[decodeURIComponent(base.split('/').pop())] ?? 0;
+  const url = base + '?v=' + ver;
+  if (PREVIEW_VIDEO.dataset.src !== url) {
+    PREVIEW_VIDEO.dataset.src = url;
+    PREVIEW_VIDEO.muted = true;
+    PREVIEW_VIDEO.src = url;
+  }
+}
+async function loadVersions() {
+  try {
+    MEDIA_VER = await (await fetch('/api/versions', { cache: 'no-store' })).json();
+  } catch (e) { /* 版本接口不可用时退化为无版本参数 */ }
+}
+let pendingSeek = null;
+PREVIEW_VIDEO.addEventListener('loadedmetadata', () => {
+  if (pendingSeek != null) { try { PREVIEW_VIDEO.currentTime = pendingSeek; } catch(e) {} pendingSeek = null; }
+});
+function previewSeek(songT) {
+  const idx = findActiveSegment(songT);
+  if (idx < 0) return;
+  const st = state[idx], sg = SEGMENTS[idx];
+  const off = songT - st.audio_start + st.clip_start;
+  if (off < 0 || off >= sg.video_dur) return;
+  ensureSrc(sg);
+  if (PREVIEW_VIDEO.readyState >= 1) {
+    try { PREVIEW_VIDEO.currentTime = off; } catch(e) { pendingSeek = off; }
+  } else pendingSeek = off;
+  PREVIEW_VIDEO.pause();
+  document.getElementById('previewLabel').textContent = `${sg.id} ${sg.name}`;
+}
+
+// ===== 绘制 =====
+function drawAll() {
+  drawWaveform();
+  drawSegments();
+  updateTimeRuler();
+  updatePlayhead();
+}
+
+function drawWaveform() {
+  const ctx = WAVE_CANVAS.getContext('2d');
+  const w = WAVE_CANVAS.width, h = WAVE_CANVAS.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#0d0d1a';
+  ctx.fillRect(0, 0, w, h);
+  if (!audioPeaks || !audioPeaks.length) return;
+  const mid = h / 2;
+  ctx.fillStyle = '#2a4a6a';
+  for (let x = 0; x < w; x += 1) {
+    const t = xToTime(x);
+    const idx = Math.floor(t * PEAK_RATE);
+    if (idx >= 0 && idx < audioPeaks.length) {
+      const [mn, mx] = audioPeaks[idx];
+      const yTop = mid + mn * mid * 0.9;
+      const yBot = mid + mx * mid * 0.9;
+      ctx.fillRect(x, yTop, 1, yBot - yTop);
+    }
+  }
+}
+
+function fmtT(t) { const m = Math.floor(t / 60), s = (t % 60).toFixed(2); return `${m}:${s.padStart(5, '0')}`; }
+
+function drawSegments() {
+  const ctx = SEG_CANVAS.getContext('2d');
+  const w = SEG_CANVAS.width, h = SEG_CANVAS.height;
+  ctx.clearRect(0, 0, w, h);
+  // 字幕轨（顶部细带，固定于歌曲时间轴）
+  for (const c of SUBTITLES) {
+    const x1 = timeToX(c.start), x2 = timeToX(c.end);
+    if (x2 < 0 || x1 > w) continue;
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fillRect(x1, 2, x2 - x1, 14);
+    if (x2 - x1 > 46) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x1, 2, x2 - x1, 14); ctx.clip();
+      ctx.fillStyle = 'rgba(255,255,255,0.72)';
+      ctx.font = '9px sans-serif';
+      ctx.fillText(c.text, x1 + 3, 13);
+      ctx.restore();
+    }
+  }
+  const blockH = 36;
+  const blockY = h / 2 - blockH / 2;
+  const sel = selectedIdx;
+  const drawBlock = (i, dimmed) => {
+    const st = state[i], sg = SEGMENTS[i];
+    const x1 = timeToX(st.audio_start);
+    const x2 = timeToX(st.audio_start + (st.clip_end - st.clip_start));
+    if (x2 < -60 || x1 > w + 60) return;
+    if (dimmed) {
+      const rgb = sg.type === 'inst' ? '74,106,138' : '58,106,74';
+      ctx.fillStyle = `rgba(${rgb},0.30)`;
+      ctx.fillRect(x1, blockY, x2 - x1, blockH);
+      ctx.strokeStyle = 'rgba(85,85,85,0.45)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x1, blockY, x2 - x1, blockH);
+      ctx.fillStyle = 'rgba(255,255,255,0.30)';
+      ctx.font = 'bold 11px sans-serif';
+      if (x2 - x1 > 40) ctx.fillText(sg.id, x1 + 4, blockY + 14);
+      const nx1 = timeToX(sg.nominal_start);
+      if (nx1 >= 0 && nx1 < w) {
+        ctx.strokeStyle = 'rgba(233,69,96,0.12)';
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(nx1, 0); ctx.lineTo(nx1, h); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      return;
+    }
+    // ===== 选中块：辉光 + 置顶 + 引导线 + 大手柄 =====
+    ctx.save();
+    ctx.shadowColor = '#e94560';
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = '#e94560';
+    ctx.fillRect(x1, blockY, x2 - x1, blockH);
+    ctx.restore();
+    ctx.strokeStyle = '#ff8ba0';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(x1, blockY, x2 - x1, blockH);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 12px sans-serif';
+    const label = `${sg.id} ${sg.name}`;
+    if (x2 - x1 > 110) ctx.fillText(label, x1 + 8, blockY + 16);
+    else if (x2 - x1 > 40) ctx.fillText(sg.id, x1 + 5, blockY + 16);
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.font = '9px monospace';
+    if (x2 - x1 > 150) ctx.fillText(`clip ${st.clip_start.toFixed(2)}→${st.clip_end.toFixed(2)}`, x1 + 8, blockY + blockH - 5);
+    // 大裁剪手柄（白底 + 红方向纹）
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x1 - 2, blockY - 4, 9, blockH + 8);
+    ctx.fillRect(x2 - 7, blockY - 4, 9, blockH + 8);
+    ctx.fillStyle = '#e94560';
+    ctx.beginPath(); ctx.moveTo(x1 + 5, blockY + 12); ctx.lineTo(x1 + 1, blockY + 18); ctx.lineTo(x1 + 5, blockY + 24); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x2 - 5, blockY + 12); ctx.lineTo(x2 - 1, blockY + 18); ctx.lineTo(x2 - 5, blockY + 24); ctx.closePath(); ctx.fill();
+    // 全高引导线 + 对齐时间标签
+    ctx.strokeStyle = 'rgba(233,69,96,0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x1, 0); ctx.lineTo(x1, h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x2, 0); ctx.lineTo(x2, h); ctx.stroke();
+    ctx.fillStyle = '#ffb3c0';
+    ctx.font = '10px monospace';
+    const t1 = fmtT(st.audio_start), t2 = fmtT(st.audio_start + (st.clip_end - st.clip_start));
+    ctx.textAlign = 'left';
+    ctx.fillText(t1, x1 > 70 ? x1 + 4 : 4, h - 4);
+    ctx.textAlign = 'right';
+    ctx.fillText(t2, x2 < w - 70 ? x2 - 4 : w - 4, h - 4);
+    ctx.textAlign = 'left';
+    // 标称位置参考线
+    const nx1 = timeToX(sg.nominal_start);
+    if (nx1 >= 0 && nx1 < w) {
+      ctx.strokeStyle = 'rgba(233,69,96,0.35)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(nx1, 0); ctx.lineTo(nx1, h); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  };
+  // 非选中块按 audio_start 升序绘制（时间靠后者叠在上层），选中块永远置顶
+  const order = state.map((_v, i) => i).sort((a, b) => state[a].audio_start - state[b].audio_start);
+  order.forEach(i => { if (i !== sel) drawBlock(i, true); });
+  if (sel >= 0 && sel < state.length) drawBlock(sel, false);
+}
+
+function updateTimeRuler() {
+  const ruler = document.getElementById('timeRuler');
+  ruler.innerHTML = '';
+  const interval = zoom > 12 ? 5 : zoom > 4 ? 10 : zoom > 2 ? 20 : 30;
+  for (let t = 0; t <= SONG_DURATION; t += interval) {
+    const x = timeToX(t);
+    if (x < 0 || x > TIMELINE_AREA.clientWidth) continue;
+    const tick = document.createElement('div');
+    tick.className = 'tick';
+    tick.style.left = x + 'px';
+    tick.textContent = `${Math.floor(t/60)}:${(t%60).toFixed(0).padStart(2,'0')}`;
+    ruler.appendChild(tick);
+  }
+}
+
+function updatePlayhead() {
+  const x = timeToX(playhead);
+  PLAYHEAD.style.left = x + 'px';
+  const m = Math.floor(playhead / 60);
+  const s = (playhead % 60).toFixed(3);
+  document.getElementById('timeDisplay').textContent = `${m}:${s.padStart(6, '0')}`;
+  updateSubtitleOverlay(playhead);
+}
+
+// ===== 交互 =====
+SEG_CANVAS.addEventListener('mousedown', e => {
+  const rect = SEG_CANVAS.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const t = xToTime(x);
+  // 检查是否点击在片段边缘（裁剪手柄，命中区 9px）
+  if (selectedIdx >= 0) {
+    const st = state[selectedIdx];
+    const x1 = timeToX(st.audio_start);
+    const x2 = timeToX(st.audio_start + (st.clip_end - st.clip_start));
+    if (Math.abs(x - x1) < 9) { dragState = { mode: 'trim_start', idx: selectedIdx, startX: e.clientX, orig: st.clip_start, anchorEnd: st.audio_start + (st.clip_end - st.clip_start) }; PLAYHEAD.style.display = 'none'; return; }
+    if (Math.abs(x - x2) < 9) { dragState = { mode: 'trim_end', idx: selectedIdx, startX: e.clientX, orig: st.clip_end }; PLAYHEAD.style.display = 'none'; return; }
+  }
+  // 检查是否点击在片段块上（拖拽移动）
+  for (let i = state.length - 1; i >= 0; i--) {
+    const st = state[i];
+    const x1 = timeToX(st.audio_start);
+    const x2 = timeToX(st.audio_start + (st.clip_end - st.clip_start));
+    const blockY1 = SEG_CANVAS.height / 2 - 18;
+    const blockY2 = blockY1 + 36;
+    const y = e.clientY - SEG_CANVAS.getBoundingClientRect().top;
+    if (x >= x1 && x <= x2 && y >= blockY1 && y <= blockY2) {
+      selectSegment(i, true);
+      dragState = { mode: 'move', idx: i, startX: e.clientX, origAudioStart: st.audio_start };
+      PLAYHEAD.style.display = 'none';
+      return;
+    }
+  }
+  // 点击空白 → 设置 playhead
+  playhead = Math.max(0, Math.min(SONG_DURATION, t));
+  updatePlayhead();
+  drawSegments();
+  if (!isPlaying) previewSeek(playhead);
+});
+
+SEG_CANVAS.addEventListener('mousemove', e => {
+  if (!dragState) {
+    // 悬停时显示手柄光标
+    const rect = SEG_CANVAS.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    if (selectedIdx >= 0) {
+      const st = state[selectedIdx];
+      const x1 = timeToX(st.audio_start);
+      const x2 = timeToX(st.audio_start + (st.clip_end - st.clip_start));
+      if (Math.abs(x - x1) < 9 || Math.abs(x - x2) < 9) {
+        SEG_CANVAS.style.cursor = 'ew-resize';
+        return;
+      }
+    }
+    SEG_CANVAS.style.cursor = 'default';
+    return;
+  }
+  const dx = (e.clientX - dragState.startX) / zoom;
+  const st = state[dragState.idx];
+  const sg = SEGMENTS[dragState.idx];
+  if (dragState.mode === 'move') {
+    st.audio_start = Math.max(0, Math.min(SONG_DURATION, dragState.origAudioStart + dx));
+  } else if (dragState.mode === 'trim_start') {
+    // 四点模型：拖左边缘只调入点，右边缘（结束点）钉死，起始点随入点联动
+    st.clip_start = Math.max(0, Math.min(st.clip_end - 0.042, dragState.orig + dx));
+    st.audio_start = Math.max(0, dragState.anchorEnd - (st.clip_end - st.clip_start));
+  } else if (dragState.mode === 'trim_end') {
+    // 拖右边缘只调出点，左边缘（起始点）不动
+    st.clip_end = Math.max(st.clip_start + 0.042, Math.min(sg.video_dur, dragState.orig + dx));
+  }
+  drawSegments();
+  updatePlayhead();
+  if (dragState.idx === selectedIdx) selectSegment(selectedIdx);
+  // 拖拽跟手数值气泡
+  const tip = document.getElementById('dragTip');
+  const areaRect = TIMELINE_AREA.getBoundingClientRect();
+  tip.style.display = 'block';
+  tip.style.left = Math.min(e.clientX - areaRect.left + 14, areaRect.width - 180) + 'px';
+  tip.textContent = dragState.mode === 'move' ? `视频起始点 ${st.audio_start.toFixed(3)}s`
+    : dragState.mode === 'trim_start' ? `视频入点 ${st.clip_start.toFixed(3)}s（结束点保持）`
+    : `视频出点 ${st.clip_end.toFixed(3)}s（起始点保持）`;
+});
+
+window.addEventListener('mouseup', () => {
+  if (dragState) {
+    const st = state[dragState.idx];
+    dragState = null;
+    // 游标定位到被拖块最前面并重新展示
+    playhead = Math.max(0, Math.min(SONG_DURATION, st.audio_start));
+    PLAYHEAD.style.display = '';
+    updatePlayhead();
+    if (!isPlaying) previewSeek(playhead);
+  }
+  const tip = document.getElementById('dragTip');
+  if (tip) tip.style.display = 'none';
+});
+
+// ===== 滚轮横向滚动 =====
+function clampScroll() {
+  const maxScroll = Math.max(0, SONG_DURATION - TIMELINE_AREA.clientWidth / zoom);
+  scrollX = Math.max(0, Math.min(maxScroll, scrollX));
+}
+TIMELINE_AREA.addEventListener('wheel', e => {
+  e.preventDefault();
+  scrollX += (e.deltaY + e.deltaX) / zoom;
+  clampScroll();
+  drawAll();
+}, { passive: false });
+
+function onNumChange(field, value) {
+  if (selectedIdx < 0) return;
+  const v = parseFloat(value);
+  if (isNaN(v)) return;
+  state[selectedIdx][field] = v;
+  drawSegments();
+  updateSelInfo();
+}
+
+function updateSelInfo() {
+  if (selectedIdx < 0) return;
+  const st = state[selectedIdx];
+  document.getElementById('inpClipStart').value = st.clip_start.toFixed(3);
+  document.getElementById('inpClipEnd').value = st.clip_end.toFixed(3);
+  document.getElementById('inpAudioStart').value = st.audio_start.toFixed(3);
+  document.getElementById('selVideoEnd').textContent = fmtT(st.audio_start + (st.clip_end - st.clip_start));
+  document.getElementById('selUseDur').textContent = (st.clip_end - st.clip_start).toFixed(3) + 's';
+}
+
+// ===== 播放 =====
+function seekPlayback(t) {
+  stopPlayback();
+  playhead = Math.max(0, Math.min(SONG_DURATION, t));
+  updatePlayhead();
+  togglePlay();
+}
+async function togglePlay() {
+  if (isPlaying) { stopPlayback(); return; }
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const resp = await fetch(SONG_FILE);
+    const buf = await resp.arrayBuffer();
+    audioBuffer = await audioCtx.decodeAudioData(buf);
+  }
+  audioCtx.resume();
+  audioSource = audioCtx.createBufferSource();
+  audioSource.buffer = audioBuffer;
+  audioSource.connect(audioCtx.destination);
+  audioSource.start(0, playhead);
+  playStartTime = audioCtx.currentTime;
+  playStartOffset = playhead;
+  isPlaying = true;
+  syncPlayBtn();
+  requestAnimationFrame(playLoop);
+}
+
+function stopPlayback() {
+  if (audioSource) { try { audioSource.stop(); } catch(e) {} audioSource = null; }
+  if (!PREVIEW_VIDEO.paused) PREVIEW_VIDEO.pause();
+  isPlaying = false;
+  syncPlayBtn();
+  updatePlayhead();
+}
+
+function syncPlayBtn() {
+  const icon = isPlaying ? '⏸' : '▶';
+  document.getElementById('playOverlayBtn').textContent = icon;
+  document.getElementById('rowPlayBtn').textContent = icon;
+}
+
+function playLoop() {
+  if (!isPlaying) return;
+  playhead = playStartOffset + (audioCtx.currentTime - playStartTime);
+  if (playhead >= SONG_DURATION) { stopPlayback(); playhead = SONG_DURATION; return; }
+  updatePlayhead();
+  // 播放头出画时自动跟随
+  if (playhead < scrollX || playhead > scrollX + TIMELINE_AREA.clientWidth / zoom) {
+    scrollX = Math.max(0, playhead - TIMELINE_AREA.clientWidth / zoom * 0.1);
+    drawAll();
+  }
+  // 视频预览：切段换源 + 每帧重同步（防音画漂移）
+  const activeIdx = findActiveSegment(playhead);
+  // 自动激活播放到的片段（列表高亮 + 详情面板/输入框跟随）
+  if (activeIdx !== lastAutoSeg) {
+    lastAutoSeg = activeIdx;
+    if (activeIdx >= 0) selectSegment(activeIdx);
+  }
+  if (activeIdx >= 0) {
+    const st = state[activeIdx];
+    const sg = SEGMENTS[activeIdx];
+    const offsetInSeg = playhead - st.audio_start + st.clip_start;
+    if (offsetInSeg >= 0 && offsetInSeg < sg.video_dur) {
+      ensureSrc(sg);
+      if (PREVIEW_VIDEO.readyState >= 2 && Math.abs(PREVIEW_VIDEO.currentTime - offsetInSeg) > 0.12) {
+        try { PREVIEW_VIDEO.currentTime = offsetInSeg; } catch(e) {}
+      }
+      if (PREVIEW_VIDEO.paused) PREVIEW_VIDEO.play().catch(() => {});
+      document.getElementById('previewLabel').textContent = `${sg.id} ${sg.name} (片内 ${offsetInSeg.toFixed(1)}s)`;
+    }
+  } else {
+    if (!PREVIEW_VIDEO.paused) PREVIEW_VIDEO.pause();
+  }
+  requestAnimationFrame(playLoop);
+}
+
+function findActiveSegment(t) {
+  // 重叠时"时间上靠后的块"（audio_start 更晚者）盖在上面
+  let found = -1;
+  for (let i = 0; i < state.length; i++) {
+    const st = state[i];
+    const dur = st.clip_end - st.clip_start;
+    if (dur <= 0) continue;
+    if (t >= st.audio_start && t < st.audio_start + dur) {
+      if (found < 0 || st.audio_start > state[found].audio_start) found = i;
+    }
+  }
+  return found;
+}
+
+// ===== 缩放 =====
+function zoomIn() { zoom = Math.min(60, zoom * 1.5); drawAll(); document.getElementById('zoomLabel').textContent = `缩放: ${zoom.toFixed(1)} px/s`; }
+function zoomOut() { zoom = Math.max(0.5, zoom / 1.5); drawAll(); document.getElementById('zoomLabel').textContent = `缩放: ${zoom.toFixed(1)} px/s`; }
+function fitAll() { zoom = TIMELINE_AREA.clientWidth / SONG_DURATION; scrollX = 0; drawAll(); document.getElementById('zoomLabel').textContent = `缩放: ${zoom.toFixed(1)} px/s`; }
+
+// ===== 合成视频（后端按存档完整合成 → 完成弹下载）=====
+async function assembleVideo() {
+  const btn = document.getElementById('assembleBtn');
+  if (btn.disabled) return;
+  const orig = btn.textContent;
+  try {
+    await saveAlignment(); // 合成前先落盘当前对齐
+    btn.disabled = true;
+    const r = await fetch('/api/assemble', { method: 'POST' });
+    const d = await r.json();
+    if (!d.started && !d.running) throw new Error('任务启动失败');
+    while (true) {
+      await new Promise(res => setTimeout(res, 2000));
+      const s = await (await fetch('/api/assemble/status')).json();
+      btn.textContent = '⏳ ' + (s.stage || '合成中…');
+      if (s.error) throw new Error(s.error);
+      if (s.done) break;
+      if (!s.running) throw new Error('合成任务中断');
+    }
+    // 完成弹下载
+    const a = document.createElement('a');
+    a.href = '/api/assemble/download';
+    a.download = SONG_FILE.split('/').pop().replace(/\.[^.]+$/, '') + '_MV_对齐合成版.mp4';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    btn.textContent = '✓ 已开始下载';
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 2500);
+  } catch (err) {
+    btn.textContent = '✗ ' + String(err.message || err).slice(0, 40);
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 4000);
+  }
+}
+
+// ===== 保存 / 载入（alignment_state.json 持久化）=====
+function buildAlignmentData() {
+  return {
+    timestamp: new Date().toISOString(),
+    song_duration: SONG_DURATION,
+    model: 'video_start/clip_in/clip_out/video_end',
+    segments: state.map((st, i) => ({
+      id: st.id,
+      name: SEGMENTS[i].name,
+      video: SEGMENTS[i].video,
+      video_start: parseFloat(st.audio_start.toFixed(4)),                       // 视频起始点（歌曲时刻）
+      clip_in: parseFloat(st.clip_start.toFixed(4)),                            // 视频入点（素材内）
+      clip_out: parseFloat(st.clip_end.toFixed(4)),                             // 视频出点（素材内）
+      video_end: parseFloat((st.audio_start + st.clip_end - st.clip_start).toFixed(4)), // 视频结束点 = 起始点 + 时长
+      duration: parseFloat((st.clip_end - st.clip_start).toFixed(4)),
+    })),
+  };
+}
+async function saveAlignment() {
+  const json = JSON.stringify(buildAlignmentData(), null, 2);
+  const btn = document.getElementById('saveBtn');
+  try {
+    const resp = await fetch('/api/alignment', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    btn.textContent = '✓ 已保存';
+    document.getElementById('storageInfo').textContent = `✓ 已保存（${new Date().toLocaleTimeString()}），刷新自动载入`;
+    setTimeout(() => { btn.textContent = '💾 保存对齐'; }, 1500);
+  } catch (err) {
+    btn.textContent = '✗ 保存失败';
+    document.getElementById('storageInfo').textContent = '✗ 保存失败：' + String(err.message || err);
+    setTimeout(() => { btn.textContent = '💾 保存对齐'; }, 2500);
+  }
+}
+async function loadSaved() {
+  try {
+    const resp = await fetch('/api/alignment', { cache: 'no-store' });
+    const d = await resp.json();
+    if (!d || !Array.isArray(d.segments)) return;
+    let applied = 0;
+    for (const s of d.segments) {
+      const i = state.findIndex(x => x.id === s.id);
+      if (i < 0) continue;
+      const cin = typeof s.clip_in === 'number' ? s.clip_in : s.clip_start;     // 兼容旧字段
+      const cout = typeof s.clip_out === 'number' ? s.clip_out : s.clip_end;
+      const vstart = typeof s.video_start === 'number' ? s.video_start : s.audio_start;
+      if (typeof cin === 'number') state[i].clip_start = Math.max(0, Math.min(SEGMENTS[i].video_dur, cin));
+      if (typeof cout === 'number') state[i].clip_end = Math.max(state[i].clip_start + 0.042, Math.min(SEGMENTS[i].video_dur, cout));
+      if (typeof vstart === 'number') state[i].audio_start = Math.max(0, Math.min(SONG_DURATION, vstart));
+      applied++;
+    }
+    if (applied) {
+      buildSegList();
+      drawAll();
+      document.getElementById('storageInfo').textContent = `✓ 已从存档载入 ${applied} 段调整（${d.timestamp ? new Date(d.timestamp).toLocaleTimeString() : '—'}）`;
+    } else if (d.segments && d.segments.length) {
+      document.getElementById('storageInfo').textContent = `⚠ 存档存在但 ${d.segments.length} 条均未匹配（字段/段号不符？）`;
+    }
+  } catch (e) {
+    document.getElementById('storageInfo').textContent = '⚠ 存档载入失败：' + String(e.message || e);
+  }
+}
+
+// ===== 键盘 =====
+const FRAME = 1 / 24;
+function nudge(field, delta) {
+  if (selectedIdx < 0) return;
+  const st = state[selectedIdx];
+  const sg = SEGMENTS[selectedIdx];
+  if (field === 'audio_start') st.audio_start = Math.max(0, Math.min(SONG_DURATION, st.audio_start + delta));
+  if (field === 'clip_start') {
+    const anchorEnd = st.audio_start + (st.clip_end - st.clip_start); // 右边缘钉死
+    st.clip_start = Math.max(0, Math.min(st.clip_end - 0.042, st.clip_start + delta));
+    st.audio_start = Math.max(0, anchorEnd - (st.clip_end - st.clip_start));
+  }
+  if (field === 'clip_end') st.clip_end = Math.max(st.clip_start + 0.042, Math.min(sg.video_dur, st.clip_end + delta));
+  updateSelInfo();
+  const inp = { clip_start: 'inpClipStart', clip_end: 'inpClipEnd', audio_start: 'inpAudioStart' }[field];
+  document.getElementById(inp).value = st[field].toFixed(3);
+  drawSegments();
+}
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); return; }
+  if (e.key === 'e' || e.key === 'E') { saveAlignment(); return; }
+  const step = e.shiftKey ? 10 : 1;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); nudge('audio_start', -FRAME * step); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); nudge('audio_start', FRAME * step); }
+  if (e.key === 'q' || e.key === 'Q') nudge('clip_start', -FRAME);
+  if (e.key === 'a' || e.key === 'A') nudge('clip_start', FRAME);
+  if (e.key === 'w' || e.key === 'W') nudge('clip_end', -FRAME);
+  if (e.key === 's' || e.key === 'S') nudge('clip_end', FRAME);
+});
+
+// ===== 素材自动感知：后端替换片段文件后，预览自动换新版（无需刷新）=====
+setInterval(async () => {
+  try {
+    const nv = await (await fetch('/api/versions', { cache: 'no-store' })).json();
+    let changed = false;
+    for (const k in nv) if (MEDIA_VER[k] !== nv[k]) changed = true;
+    for (const k in MEDIA_VER) if (nv[k] !== MEDIA_VER[k]) changed = true;
+    if (changed) {
+      MEDIA_VER = nv;
+      if (selectedIdx >= 0 && !isPlaying) {
+        const sg = SEGMENTS[selectedIdx];
+        PREVIEW_VIDEO.dataset.src = '';
+        ensureSrc(sg);
+        previewSeek(playhead);
+        document.getElementById('storageInfo').textContent = '↻ 检测到素材更新，预览已自动换新';
+      }
+    }
+  } catch (e) { /* 静默 */ }
+}, 15000);
+
+// ===== 启动 =====
+init();
+fitAll();
+Promise.all([loadSaved(), loadVersions()]).then(() => selectSegment(0, false)); // 默认载入第一段画面（存档+素材版本就绪后）
+</script>
+</body>
+</html>
