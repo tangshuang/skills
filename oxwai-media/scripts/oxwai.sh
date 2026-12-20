@@ -7,14 +7,14 @@
 #   - models prints an id list by default; --json prints the raw catalog body
 #
 # Env:
-#   OXWAI_API_KEY     required for gen/task/poll (ak_...)
-#   OXWAI_API_BASE    defaults to https://www.oxwai.com
+#   OXWAI_MEDIA_API_KEY     required for gen/task/poll (ak_...)
+#   OXWAI_MEDIA_API_BASE    defaults to https://www.oxwai.com
 
 set -u
 
-API_BASE="${OXWAI_API_BASE:-https://www.oxwai.com}"
+API_BASE="${OXWAI_MEDIA_API_BASE:-https://www.oxwai.com}"
 API_BASE="${API_BASE%/}"
-KEY="${OXWAI_API_KEY:-}"
+KEY="${OXWAI_MEDIA_API_KEY:-}"
 UA='oxwai-media-skill/1.0'
 OUT_DIR='./oxwai-outputs'
 INTERVAL=5
@@ -42,8 +42,8 @@ Notes (sh fallback runner):
   - requires curl; base64 is needed only for data-URL outputs
 
 Env:
-  OXWAI_API_KEY      API key (ak_...) — required for gen/task/poll
-  OXWAI_API_BASE     defaults to https://www.oxwai.com
+  OXWAI_MEDIA_API_KEY      API key (ak_...) — required for gen/task/poll
+  OXWAI_MEDIA_API_BASE     defaults to https://www.oxwai.com
 EOF
     exit 0
 }
@@ -51,14 +51,14 @@ EOF
 die() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
 
 require_key() {
-    [ -n "$KEY" ] || die "[config] OXWAI_API_KEY is not set.
+    [ -n "$KEY" ] || die "[config] OXWAI_MEDIA_API_KEY is not set.
 Get one from the Oxwai console (it starts with ak_), then:
-  export OXWAI_API_KEY=ak_xxx" 2
+  export OXWAI_MEDIA_API_KEY=ak_xxx" 2
 }
 
 hint_for() { # hint_for <http_code>
     case "$1" in
-        401) echo 'Hint: OXWAI_API_KEY missing or invalid (must start with ak_).' ;;
+        401) echo 'Hint: OXWAI_MEDIA_API_KEY missing or invalid (must start with ak_).' ;;
         402) echo 'Hint: insufficient credits — top up the account, then retry.' ;;
         403) echo 'Hint: access denied — the account level cannot use this model/api, or the key lacks permission.' ;;
         404) echo 'Hint: not found — check the model id (run `models`) or the task id.' ;;

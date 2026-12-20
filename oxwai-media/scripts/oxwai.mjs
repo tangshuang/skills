@@ -10,8 +10,8 @@
  *   POST /api/v1/tasks           async task (video / digital human)
  *   GET  /api/v1/tasks/:id       poll task to terminal state
  *
- * Auth: Authorization: Bearer <OXWAI_API_KEY>  (key looks like ak_...)
- * Base: OXWAI_API_BASE env override (see DEFAULT_API_BASE below).
+ * Auth: Authorization: Bearer <OXWAI_MEDIA_API_KEY>  (key looks like ak_...)
+ * Base: OXWAI_MEDIA_API_BASE env override (see DEFAULT_API_BASE below).
  *
  * Outputs are zero-storage pass-through: upstream short-lived URLs or inline
  * base64 data URLs. This CLI downloads them to local files immediately —
@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const DEFAULT_API_BASE = 'https://www.oxwai.com';
-const API_BASE = (process.env.OXWAI_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
+const API_BASE = (process.env.OXWAI_MEDIA_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
 const USER_AGENT = 'oxwai-media-skill/1.0';
 const DEFAULT_OUT_DIR = './oxwai-outputs';
 const DEFAULT_POLL_INTERVAL = 5; // seconds
@@ -61,9 +61,9 @@ Options:
   --json             models: print full catalog JSON.
 
 Env:
-  OXWAI_API_KEY      Required for gen/task/poll. Create one in the Oxwai console
+  OXWAI_MEDIA_API_KEY      Required for gen/task/poll. Create one in the Oxwai console
                      (starts with ak_).
-  OXWAI_API_BASE     Override the API base URL (default ${DEFAULT_API_BASE}).
+  OXWAI_MEDIA_API_BASE     Service base URL (default ${DEFAULT_API_BASE}).
 `;
 
 /** @returns {string} */
@@ -141,9 +141,9 @@ function parseArgv(argv) {
 }
 
 function requireApiKey() {
-    const key = (process.env.OXWAI_API_KEY || '').trim();
+    const key = (process.env.OXWAI_MEDIA_API_KEY || '').trim();
     if (!key) {
-        die(2, `[config] OXWAI_API_KEY is not set.\nGet one from the Oxwai console (it starts with ak_), then:\n  export OXWAI_API_KEY=ak_xxx`);
+        die(2, `[config] OXWAI_MEDIA_API_KEY is not set.\nGet one from the Oxwai console (it starts with ak_), then:\n  export OXWAI_MEDIA_API_KEY=ak_xxx`);
     }
     return key;
 }
@@ -191,7 +191,7 @@ async function request({ path, method = 'GET', body = null, auth = null, timeout
 
 /** Map HTTP status to an actionable hint for the agent. */
 function hintForStatus(status) {
-    if (status === 401) return 'Hint: OXWAI_API_KEY missing or invalid (must start with ak_).';
+    if (status === 401) return 'Hint: OXWAI_MEDIA_API_KEY missing or invalid (must start with ak_).';
     if (status === 402) return 'Hint: insufficient credits — top up the account, then retry.';
     if (status === 403) return 'Hint: access denied — the account level cannot use this model/api, or the key lacks permission.';
     if (status === 404) return 'Hint: not found — check the model id (run `models`) or the task id.';
@@ -331,7 +331,7 @@ function summarizeCostItem(cost) {
 
 async function cmdModels(flags) {
     // With a key, use the authenticated v1 media catalog; without one, the public catalog
-    const apiKey = (process.env.OXWAI_API_KEY || '').trim();
+    const apiKey = (process.env.OXWAI_MEDIA_API_KEY || '').trim();
     let json = null;
     if (apiKey) {
         json = await request({ path: '/api/v1/models?type=media', auth: apiKey });

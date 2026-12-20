@@ -9,7 +9,7 @@ format and exit codes. Use whichever runtime the machine has.
   task -m <model> [-p k=v]...         async task: submit + poll + download
   poll --task-id <id>                 resume polling an existing task
 
-Env: OXWAI_API_KEY (required for gen/task/poll), OXWAI_API_BASE (optional).
+Env: OXWAI_MEDIA_API_KEY (required for gen/task/poll), OXWAI_MEDIA_API_BASE (optional).
 """
 
 import argparse
@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-API_BASE = os.environ.get('OXWAI_API_BASE', 'https://www.oxwai.com').rstrip('/')
+API_BASE = os.environ.get('OXWAI_MEDIA_API_BASE', 'https://www.oxwai.com').rstrip('/')
 USER_AGENT = 'oxwai-media-skill/1.0'
 DEFAULT_OUT_DIR = './oxwai-outputs'
 DEFAULT_POLL_INTERVAL = 5  # seconds
@@ -65,7 +65,7 @@ def hint_for_status(status):
     if status is None:
         return ''
     if status == 401:
-        return 'Hint: OXWAI_API_KEY missing or invalid (must start with ak_).'
+        return 'Hint: OXWAI_MEDIA_API_KEY missing or invalid (must start with ak_).'
     if status == 402:
         return 'Hint: insufficient credits — top up the account, then retry.'
     if status == 403:
@@ -82,12 +82,12 @@ def hint_for_status(status):
 
 
 def require_api_key():
-    key = os.environ.get('OXWAI_API_KEY', '').strip()
+    key = os.environ.get('OXWAI_MEDIA_API_KEY', '').strip()
     if not key:
         raise CliError(
-            '[config] OXWAI_API_KEY is not set.\n'
+            '[config] OXWAI_MEDIA_API_KEY is not set.\n'
             'Get one from the Oxwai console (it starts with ak_), then:\n'
-            '  export OXWAI_API_KEY=ak_xxx', exit_code=2)
+            '  export OXWAI_MEDIA_API_KEY=ak_xxx', exit_code=2)
     return key
 
 
@@ -254,7 +254,7 @@ def unwrap_envelope(payload):
 
 def cmd_models(args):
     # With a key, use the authenticated v1 media catalog; without one, the public catalog
-    key = os.environ.get('OXWAI_API_KEY', '').strip()
+    key = os.environ.get('OXWAI_MEDIA_API_KEY', '').strip()
     payload = None
     if key:
         payload = request('/api/v1/models?type=media', auth=key, timeout=30)

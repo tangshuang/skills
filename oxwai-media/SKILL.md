@@ -9,9 +9,9 @@ One API key, all media generation: images (text-to-image, image-to-image), video
 
 ## Prerequisites
 
-- `OXWAI_API_KEY` env var — create one in the Oxwai console; it starts with `ak_`.
+- `OXWAI_MEDIA_API_KEY` env var — create one in the Oxwai console; it starts with `ak_`.
   If it is not set, ask the user for it and explain how to export it. Do NOT proceed without it.
-- `OXWAI_API_BASE` env var (optional) — defaults to `https://www.oxwai.com`.
+- `OXWAI_MEDIA_API_BASE` env var (optional) — service base URL; defaults to `https://www.oxwai.com`. If the user (or the integration docs) provides a different address, it must be set explicitly in the environment.
 
 ## Pick a runner (once, at the start)
 
@@ -35,7 +35,7 @@ All examples below use the node runner — substitute the runner you picked.
 ## Commands
 
 ```bash
-# List models (authenticated /api/v1/models?type=media when OXWAI_API_KEY is set,
+# List models (authenticated /api/v1/models?type=media when OXWAI_MEDIA_API_KEY is set,
 # public catalog otherwise). --json = full catalog incl. per-model params contract.
 node scripts/oxwai.mjs models [--json]
 
@@ -70,7 +70,7 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 
 | Signal | Meaning | What to do |
 |---|---|---|
-| 401 / missing key | `OXWAI_API_KEY` absent or invalid | Ask the user for a valid `ak_...` key |
+| 401 / missing key | `OXWAI_MEDIA_API_KEY` absent or invalid | Ask the user for a valid `ak_...` key |
 | 402 | Insufficient credits | Tell the user to top up, then retry |
 | 403 | Account level too low for this model/api, or key lacks permission | Suggest a lower-tier model from the catalog, or ask the user to upgrade |
 | 404 (poll) | Task id unknown/expired | Cannot resume — submit a new task |
