@@ -92,7 +92,7 @@ def require_api_key():
         raise CliError(
             '[config] OXWAI_MEDIA_API_KEY is not set.\n'
             'Get one from the Oxwai console (it starts with ak_), then:\n'
-            '  export OXWAI_MEDIA_API_KEY=ak_xxx', exit_code=2)
+            "  echo 'export OXWAI_MEDIA_API_KEY=ak_xxx' >> ~/.zshenv && source ~/.zshenv", exit_code=2)
     return key
 
 

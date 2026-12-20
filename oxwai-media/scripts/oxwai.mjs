@@ -151,7 +151,7 @@ function parseArgv(argv) {
 function requireApiKey() {
     const key = (process.env.OXWAI_MEDIA_API_KEY || '').trim();
     if (!key) {
-        die(2, `[config] OXWAI_MEDIA_API_KEY is not set.\nGet one from the Oxwai console (it starts with ak_), then:\n  export OXWAI_MEDIA_API_KEY=ak_xxx`);
+        die(2, `[config] OXWAI_MEDIA_API_KEY is not set.\nGet one from the Oxwai console (it starts with ak_), then:\n  echo 'export OXWAI_MEDIA_API_KEY=ak_xxx' >> ~/.zshenv && source ~/.zshenv`);
     }
     return key;
 }

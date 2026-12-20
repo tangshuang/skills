@@ -11,7 +11,10 @@ One API key, all media generation: images (text-to-image, image-to-image), video
 
 - `OXWAI_MEDIA_API_KEY` env var — create one in the Oxwai console; it starts with `ak_`.
   If it is not set, ask the user for it and explain how to export it. Do NOT proceed without it.
-- `OXWAI_MEDIA_API_BASE` env var (optional) — service base URL; defaults to `https://www.oxwai.com`. If the user (or the integration docs) provides a different address, it must be set explicitly in the environment.
+  Persist the `export` lines in `~/.zshenv`, not `~/.zshrc`: zsh reads `.zshenv` on every
+  invocation, including the non-interactive shells that agent tool calls spawn, while
+  `.zshrc` is only read by interactive terminals.
+- `OXWAI_MEDIA_API_BASE` env var (optional) — service base URL; defaults to `https://www.oxwai.com`. If the user (or the integration docs) provides a different address, it must be set explicitly in the environment; persist it alongside the key in `~/.zshenv`.
 
 ## Pick a runner (once, at the start)
 
