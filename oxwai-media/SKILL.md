@@ -1,6 +1,6 @@
 ---
 name: oxwai-media
-description: Generate AI media — images, videos, TTS voiceovers, music, sound effects — through the Oxwai open API with a single API key. Use when the user asks to generate/create/edit an image, create/animate a video (text-to-video, image-to-video), synthesize speech or a soundtrack, or explicitly mentions Oxwai. Triggers on "生成图片", "画一张", "文生视频", "图生视频", "生成视频", "配音", "配乐", "音效", "generate an image", "make a video", "text to video", "image to video", "text to speech", "generate music", or any AI media generation request, even when no model is named.
+description: Generate AI media — images, videos, TTS voiceovers, music, sound effects — through the Oxwai open API with a single API key. Use when the user asks to generate/create/edit an image, create/animate a video (text-to-video, image-to-video), synthesize speech or a soundtrack, or explicitly mentions Oxwai. Triggers on "生成图片", "画一张", "文生视频", "图生视频", "生成视频", "配音", "配乐", "音效", "generate an image", "make a video", "text to video", "image to video", "text to speech", "generate music", or any AI media generation request, even when no model is named. Also covers picking/recommending a model for a generation and estimating its credit cost ("用哪个模型", "推荐个模型", "更便宜的方案", "eco", "estimate cost").
 ---
 
 # Oxwai Media
@@ -22,11 +22,11 @@ One API key, all media generation: images (text-to-image, image-to-image), video
 
 ## Pick a runner (once, at the start)
 
-The skill ships three runners with the same core commands and output format. Node and Python also perform paid-call preflight and support `--dry-run`; the POSIX sh + curl fallback is degraded. Detect what the machine has, use that one for the whole session:
+The skill ships three runners with the same core commands and output format. Node and Python also support `estimate` (cost estimates) and perform paid-call preflight with `--dry-run`; the POSIX sh + curl fallback is degraded. Detect what the machine has, use that one for the whole session:
 
 1. Node.js >= 18 → `node scripts/oxwai.mjs ...` (identical command on every platform, including Windows)
 2. Python >= 3.8 → `python3 scripts/oxwai.py ...` on macOS/Linux; on Windows `python3` usually does not exist → `python scripts/oxwai.py ...` (or `py scripts/oxwai.py ...` via the py launcher)
-3. Neither, but POSIX sh + curl exist → `sh scripts/oxwai.sh ...` — degraded fallback: **no `-p` flag** (pass the full params object via `--params-json '<json>'`), grep-level JSON parsing, non-base64 data-URL outputs unsupported. On Windows this needs Git Bash or WSL; only use it when 1/2 are unavailable.
+3. Neither, but POSIX sh + curl exist → `sh scripts/oxwai.sh ...` — degraded fallback: **no `-p` flag** (pass the full params object via `--params-json '<json>'`), **no `estimate` / `--dry-run` preflight**, grep-level JSON parsing, non-base64 data-URL outputs unsupported. On Windows this needs Git Bash or WSL; only use it when 1/2 are unavailable.
 
 Detection: run `command -v node || command -v python3` — first hit wins; if neither exists, use the sh runner (verify `command -v curl`). On Windows the same probe works inside Git Bash but check `python` instead of `python3`; in PowerShell use `Get-Command node,python,py -ErrorAction SilentlyContinue` (cmd: `where.exe node` etc.).
 
@@ -34,17 +34,28 @@ All examples below use the node runner — substitute the runner you picked. Win
 
 ## Workflow
 
-1. **Pick a model.** Run `node scripts/oxwai.mjs models` for a quick id list. For an unfamiliar model id, run `node scripts/oxwai.mjs models --json` and read that model's entry: its `params` object IS the parameter contract, and it also carries modes, limits, and cost. See [references/models.md](references/models.md) for the model families and selection guidance.
-2. **Choose sync vs async by the `taskBased` field.** In the catalog JSON every model entry carries `taskBased`: `true` → use `task` (returns a task id; the CLI polls to completion and downloads for you), `false` → use `gen` (returns results in one call). Do NOT guess by model type — the catalog mixes both (e.g. many image models are task-based).
-3. **Build and validate params.** Pass each engine param with repeatable `-p key=value` (values auto-parse as JSON) or one `--params-json '<json>'`. Reference images / audio inputs must be **public URLs or base64 data URLs** — if the user provides a local file, read it, base64-encode it, and pass a data URL (keep it reasonable in size). Base64 encoders per platform: macOS/BSD `base64 <file> | tr -d '\n'`, GNU/Linux/Git Bash `base64 -w0 <file>`, Windows PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>'))`. The input-slot keys (e.g. `image_urls`) come from the model entry's `inputFiles` field in the catalog. With Node or Python, run the same `gen`/`task` command with `--dry-run` first; it reads the catalog and rejects unknown parameters, wrong enums/ranges, or the wrong sync/async command **without a billable call**. When service guidance or a verified incident provides a prompt cap missing from the catalog, add `--max-prompt-chars <n>`.
-4. **Generate, then deliver.** Remove `--dry-run` and call the CLI once. It downloads every output to the output dir (default `./oxwai-outputs/`, override with `-o`) and prints each local file path plus the credits cost. Show the user the local paths (and the cost); embed/preview the files when the environment supports it.
+0. **Check saved defaults.** If `~/.oxwai-media/preferences.json` (Windows: `%USERPROFILE%\.oxwai-media\preferences.json`) exists and holds a confirmed default for this media family, verify the model id is still in the live catalog, then use it without asking — say so in one line — and skip step 1's selection discussion. If the saved id is gone from the catalog, say so and continue with step 1. File format and rules: [references/model-selection.md](references/model-selection.md).
+1. **Choose the model — cost-aware.** Run `node scripts/oxwai.mjs models` for the quick list (it prints `type=`, `series=`, an `eco` marker, and the cost range). For an unfamiliar model id, run `node scripts/oxwai.mjs models --json` and read that model's entry: its `params` object IS the parameter contract, and it also carries modes, limits, and cost.
+   - **User named a model:** resolve the exact id. If a `-eco` twin exists in the catalog, never pick silently — run `estimate` for both variants at the planned resolution/duration and show the two estimated costs side by side (always labeled 预估/estimate: eco pricing is dynamic), explain the trade-off in one line, and let the user choose.
+   - **No model named:** infer the family and required capabilities from the request and the catalog (`capability` flags, `modes`, `description` positioning, cost), then either decide directly (cheap/quick jobs — state the pick and reason in one line) or offer up to three candidates with `estimate` numbers and a recommendation, and ask. Full procedure: [references/model-selection.md](references/model-selection.md).
+   - After the user makes an explicit choice among options, ask **once** whether to save it as the default for that family ("以后这类生成都默认用这个方案吗？"); if yes, write the preferences file. Never re-ask a family recorded as declined.
+2. **Prompt gate.** Before building params, classify the user's prompt for the chosen model: concrete and executable → proceed; conceptual/vague → propose one concrete rewrite (user's language, the model's prompt style and char limits, plus the param defaults you intend to submit) and confirm in a single round — fold the model/cost question of step 1 into the same turn when it is still open. Never rewrite TTS wording silently; honor "直接生成" by skipping the gate. Rubric and rewrite patterns: [references/prompt-gate.md](references/prompt-gate.md).
+3. **Choose sync vs async by the `taskBased` field.** In the catalog JSON every model entry carries `taskBased`: `true` → use `task` (returns a task id; the CLI polls to completion and downloads for you), `false` → use `gen` (returns results in one call). Do NOT guess by model type — the catalog mixes both (e.g. many image models are task-based).
+4. **Build and validate params.** Pass each engine param with repeatable `-p key=value` (values auto-parse as JSON) or one `--params-json '<json>'`. Reference images / audio inputs must be **public URLs or base64 data URLs** — if the user provides a local file, read it, base64-encode it, and pass a data URL (keep it reasonable in size). Base64 encoders per platform: macOS/BSD `base64 <file> | tr -d '\n'`, GNU/Linux/Git Bash `base64 -w0 <file>`, Windows PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>'))`. The input-slot keys (e.g. `image_urls`) come from the model entry's `inputFiles` field in the catalog. With Node or Python, run the same `gen`/`task` command with `--dry-run` first; it reads the catalog and rejects unknown parameters, wrong enums/ranges, or the wrong sync/async command **without a billable call**, and prints a params-aware cost estimate. When service guidance or a verified incident provides a prompt cap missing from the catalog, add `--max-prompt-chars <n>`.
+5. **Generate, then deliver.** Remove `--dry-run` and call the CLI once. It downloads every output to the output dir (default `./oxwai-outputs/`, override with `-o`) and prints each local file path plus the credits cost. Show the user the local paths (and the cost); embed/preview the files when the environment supports it. For eco models, note the settled cost against the earlier estimate when they differ.
 
 ## Commands
 
 ```bash
 # List models (authenticated /api/v1/models?type=media when OXWAI_MEDIA_API_KEY is set,
-# public catalog otherwise). --json = full catalog incl. per-model params contract.
+# public catalog otherwise). Quick list marks type=, series=, eco, cost range;
+# --json = full catalog incl. per-model params contract.
 node scripts/oxwai.mjs models [--json]
+
+# Estimate the credits cost of one call from catalog pricing — no billable call, no key
+# needed. Omitted params fall back to the model's defaults. Eco models return a range
+# (dynamic pricing); the settled cost prints after generation.
+node scripts/oxwai.mjs estimate -m <model> [-p key=value]... [--params-json '<json>'] [--json]
 
 # Sync generation: images / TTS / music / sound / tools → prints saved file paths + cost
 node scripts/oxwai.mjs gen -m <model> [-p key=value]... [--params-json '<json>'] [-o <dir>]
@@ -73,6 +84,10 @@ node scripts/oxwai.mjs task -m <video-model-id> -p prompt="camera slowly pushes 
 
 # Generate speech
 node scripts/oxwai.mjs gen -m <tts-model-id> -p text="今天天气不错" -p voice=female-warm
+
+# Compare a model with its eco twin before spending (eco prices are dynamic — estimates)
+node scripts/oxwai.mjs estimate -m seedance-2.5 -p resolution=1080p -p duration=5
+node scripts/oxwai.mjs estimate -m seedance-2.5-eco -p resolution=1080p -p duration=5
 ```
 
 (The `-m` values above are placeholders — always use real ids from `models`.)
@@ -99,5 +114,6 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 - **Billing.** Sync `gen` charges per successful call. `task` uses two-phase billing (hold on submit, settle at terminal state); **failed tasks are not charged**. Report the printed cost to the user. If a generation succeeds but download fails, the CLI prints the cost and saves the signed source in a `.failed-source.txt` file for an immediate retry — do not submit a duplicate solely because the first download failed.
 - **Debug without spending.** Never probe a billable endpoint with raw `curl`/`fetch`. Use `--dry-run`, then make one intentional generation call. Reconcile store billing by successful request IDs, not by counting every rejected 400.
 - **Video takes minutes.** Keep `task` polling as-is; do not submit duplicates while one is running. If the user asks for several clips, submit them as separate sequential commands.
-- **Prompt quality matters.** For image and video models, write rich, concrete prompts (subject, framing, lighting, motion, style, mood). When the user is vague, make tasteful cinematic choices rather than asking many questions.
+- **Prompt quality matters.** For image and video models, write rich, concrete prompts (subject, framing, lighting, motion, style, mood). When the user is vague, run the prompt gate: propose one concrete rewrite and confirm in a single round instead of interrogating; if the user declines optimization or asks for speed, make tasteful cinematic choices yourself and say which you made.
+- **Costs are estimates until settled.** Any credit figure you show before generation comes from `estimate` / `--dry-run` and must be presented as an estimate (预估). Eco-model pricing is dynamic; report the settled cost the CLI prints after generation, and flag the difference when it matters. Never do cost math by hand from the catalog JSON — use `estimate`.
 - **Prompt limits can lag the catalog.** A catalog description may advertise more space than the service enforces. For example, Seedream 5.0 Flash advertised 300 CJK chars, but longer prompts returned an opaque 400 after a 45-char CJK prompt succeeded. Until its catalog exposes the real maximum, pass `--max-prompt-chars 45` for that model and compress the prompt if preflight rejects it. Do not probe an unknown limit with billable calls.

@@ -5,8 +5,9 @@ The model list is **never hardcoded here** — the live catalog is the single so
 ## Reading the catalog
 
 ```bash
-node scripts/oxwai.mjs models          # quick: one id per line
+node scripts/oxwai.mjs models          # quick: one id per line (type=, series=, eco, cost)
 node scripts/oxwai.mjs models --json   # full catalog
+node scripts/oxwai.mjs estimate -m <id> [-p resolution=...] [-p duration=...]  # params-aware cost estimate
 ```
 
 Each media-model entry in the JSON carries:
@@ -18,8 +19,11 @@ Each media-model entry in the JSON carries:
 | `params` | **The engine parameter contract** — every accepted key, its allowed values (`enum`) / range / default / required |
 | `inputFiles` | Input-file slot contract — the param keys that take URLs / data URLs (e.g. `image_urls`), with `multiple` / `max` / `enforce` constraints |
 | `modes` | Supported input modes (e.g. text-to-image vs image-to-image; text-to-video vs image-to-video) |
+| `capability` | Boolean feature flags for inference: `textToVideo` / `imageToVideo` / `firstFrame` / `lastFrame` / `referenceImage` / `referenceVideo` / `referenceAudio` / `outputAudio` |
 | `limits` | Hard constraints (max duration, max resolution, batch size, …) |
 | `cost` | Credits pricing. Some models are priced in tiers (per resolution / duration combination) — read the price table instead of assuming a flat number |
+| `costDetail` | The pricing math behind `cost`: `baseUnit` (`perOutput` / `perOutputSecond`), resolution-conditioned `tiers`, and `additives` (per extra input / per input-second). Absent (`null`) on eco models |
+| `ecoChain` | Present only on `-eco` models: the per-channel pricing chain (each channel with its own rates). The chain picks the cheapest available channel at runtime — pricing is dynamic |
 | `userLevel` | Minimum account level required (403 errors usually mean this) |
 
 The catalog is authoritative for parameter names, enums, input slots, and advertised limits, but it can still overstate a text limit enforced upstream. Use `gen`/`task --dry-run` for local validation. When a verified service limit is missing from the catalog, pass `--max-prompt-chars <n>`; if the service still rejects a prompt with an opaque 400, shorten it materially instead of spending another call to isolate the exact limit.
@@ -43,10 +47,10 @@ The "Typical taskBased" column is only a prior — the `taskBased` field on the 
 
 ## How to choose within a family
 
-1. **Match the input mode first.** If the user supplies a reference image, the model must support the image-input mode — check `modes`.
-2. **Then trade quality vs cost.** Within one family, compare `cost` entries. Multi-tier models (commonly marked `-eco`) charge per resolution/duration tier: prefer the smallest tier that satisfies the user (e.g. short social clip → lower resolution tier; hero asset → top tier).
+1. **Match the input mode first.** If the user supplies a reference image, the model must support the image-input mode — check `modes` and the `capability` flags.
+2. **Then trade quality vs cost — with the eco check.** Within one family, never eyeball a `-eco` twin: run `estimate` for both variants at the planned resolution/duration and show the user the estimated difference (eco pricing is dynamic; label everything an estimate). Prefer the smallest resolution/duration tier that satisfies the user (e.g. short social clip → lower tier; hero asset → top tier).
 3. **Respect `limits`.** Duration/resolution/batch caps are engine-enforced; don't request beyond them.
-4. **Default policy when the user doesn't care:** pick a mid-tier, recent, well-supported model in the right family and mode — then state which one you picked and why in one line.
+4. **When the user doesn't care**, follow the full selection procedure — infer capabilities, recommend or decide, offer to persist the confirmed plan — in [model-selection.md](model-selection.md).
 
 ## Common param shapes
 

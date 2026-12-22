@@ -32,8 +32,16 @@ const GEN_TIMEOUT = 600_000; // ms — sync generation can take tens of seconds 
 const USAGE = `Usage:
   node oxwai.mjs models [--json]
       List available models from the public catalog.
-      Default prints one model id per line; --json prints the full catalog
-      (params contract / modes / limits / cost per model).
+      Default prints one model id per line (with type=, series=, an "eco"
+      marker for -eco models, and the cost range); --json prints the full
+      catalog (params contract / modes / limits / cost per model).
+
+  node oxwai.mjs estimate -m <model> [-p key=value]... [--params-json <json>] [--json]
+      Estimate the credits cost of one call from catalog pricing. No billable
+      call, no API key needed (public catalog). Params you omit fall back to
+      the model's defaults (resolution, duration, ...). Eco (-eco) models are
+      dynamically priced across a channel chain — the result is a range and
+      always an estimate; the settled cost prints after generation.
 
   node oxwai.mjs gen -m <model> [-p key=value]... [--params-json <json>] [-o <dir>]
       Synchronous generation (image / TTS / music / sound / tools).
@@ -452,8 +460,11 @@ function printDryRun(command, entry, params) {
             ? `${value.slice(0, 80)}...[${value.length} chars]`
             : value,
     ]));
+    const merged = paramsWithDefaults(entry, params);
+    const duration = Number(merged.duration);
+    const est = estimateCost(entry, merged, Number.isFinite(duration) ? duration : null);
     log(`[dry-run] no billable API call was made; model=${entry.id} taskBased=${entry.taskBased}`);
-    log(`[dry-run] estimated cost: ${summarizeCostItem(entry.cost) || 'unknown'}`);
+    log(`[dry-run] estimated cost: ${formatEstimate(est)}`);
     log(JSON.stringify({ command, model: entry.id, params: safeParams }, null, 2));
 }
 
@@ -487,6 +498,228 @@ function summarizeCostItem(cost) {
     return String(cost);
 }
 
+/* ---------------- cost estimation ---------------- */
+
+/**
+ * Specificity of a tier `when` clause against the params, or -1 when it does
+ * not match. Unconditional tiers (no `when`) match with specificity 0.
+ */
+function tierMatchScore(when, params) {
+    if (!when || typeof when !== 'object') return 0;
+    let score = 0;
+    for (const [key, cond] of Object.entries(when)) {
+        const value = params?.[key];
+        if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
+            const count = Array.isArray(value) ? value.length
+                : typeof value === 'string' && value ? 1
+                    : typeof value === 'number' ? value : 0;
+            if (!(count > (cond.gt ?? -Infinity))) return -1;
+        } else {
+            const a = typeof value === 'string' && typeof cond === 'string' ? value.toLowerCase() : value;
+            const b = typeof cond === 'string' ? String(cond).toLowerCase() : cond;
+            if (a !== b) return -1;
+        }
+        score += 1;
+    }
+    return score;
+}
+
+/** Best-matching tier rate, or the min–max spread across tiers when nothing matches. */
+function tierRateRange(tiers, params) {
+    let best = null;
+    let bestScore = -1;
+    for (const tier of Array.isArray(tiers) ? tiers : []) {
+        const score = tierMatchScore(tier?.when, params);
+        if (score >= 0 && score > bestScore) {
+            best = tier;
+            bestScore = score;
+        }
+    }
+    const credits = Number(best?.credits);
+    if (Number.isFinite(credits)) return { min: credits, max: credits };
+    const values = (tiers || []).map((t) => Number(t?.credits)).filter(Number.isFinite);
+    if (!values.length) return null;
+    return { min: Math.min(...values), max: Math.max(...values) };
+}
+
+function inputCount(params, field) {
+    if (!field) return 0;
+    for (const key of [field, `${field}_urls`, `${field}_url`, `${field}s`]) {
+        const value = params?.[key];
+        if (Array.isArray(value)) return value.length;
+        if (typeof value === 'string' && value) return 1;
+        if (typeof value === 'number') return value;
+    }
+    return 0;
+}
+
+function estimateAdditives(costDetail, params, duration) {
+    let extraMin = 0;
+    let extraMax = 0;
+    for (const additive of Array.isArray(costDetail?.additives) ? costDetail.additives : []) {
+        const count = inputCount(params, additive?.field);
+        if (!count) continue;
+        if (Number.isFinite(Number(additive?.perUnit))) {
+            extraMin += additive.perUnit * count;
+            extraMax += additive.perUnit * count;
+        } else if (additive?.perInputSecond) {
+            const rate = tierRateRange(additive.perInputSecond.tiers, params);
+            if (rate) {
+                const table = additive.perInputSecond.minTotalSeconds || {};
+                const minSeconds = Number(table[String(duration)] ?? table[duration]);
+                const seconds = Number.isFinite(minSeconds) ? minSeconds : (duration || 0);
+                extraMin += rate.min * seconds;
+                extraMax += rate.max * seconds;
+            }
+        }
+    }
+    return { extraMin, extraMax };
+}
+
+/** Fill omitted params with the model's declared defaults. */
+function paramsWithDefaults(entry, params) {
+    const merged = { ...params };
+    for (const [key, contract] of Object.entries(entry?.params || {})) {
+        if (merged[key] === undefined && contract && contract.default !== undefined) {
+            merged[key] = contract.default;
+        }
+    }
+    return merged;
+}
+
+/**
+ * Params-aware cost estimate from catalog pricing.
+ * @returns {{pricing: string, min: number|null, max: number|null, perSecond?: {min:number,max:number}|null, channels?: number, note?: string}}
+ */
+function estimateCost(entry, params, duration) {
+    const ecoChain = (Array.isArray(entry?.ecoChain) ? entry.ecoChain : []).filter(Boolean);
+    if (ecoChain.length) {
+        let rateMin = Infinity;
+        let rateMax = Infinity;
+        for (const channel of ecoChain) {
+            const range = tierRateRange(channel?.costDetail?.tiers, params)
+                || (Number.isFinite(Number(channel?.cost?.min))
+                    ? { min: Number(channel.cost.min), max: Number(channel.cost.max) }
+                    : null);
+            if (!range) continue;
+            rateMin = Math.min(rateMin, range.min);
+            rateMax = Math.min(rateMax, range.max);
+        }
+        if (!Number.isFinite(rateMin)) return { pricing: 'eco-chain', min: null, max: null };
+        return {
+            pricing: 'eco-chain',
+            perSecond: { min: rateMin, max: rateMax },
+            min: duration ? rateMin * duration : null,
+            max: duration ? rateMax * duration : null,
+            channels: ecoChain.length,
+            note: 'dynamic pricing across the eco channel chain; the cheapest channel is picked at runtime',
+        };
+    }
+    const detail = entry?.costDetail;
+    if (detail && (Array.isArray(detail.tiers) && detail.tiers.length || detail.credits !== undefined)) {
+        // A best-matching tier is more specific than the flat credits number.
+        const base = tierRateRange(detail.tiers, params)
+            || (detail.credits !== undefined
+                ? { min: Number(detail.credits), max: Number(detail.credits) }
+                : null);
+        if (base) {
+            const perSecond = detail.baseUnit === 'perOutputSecond';
+            const extra = estimateAdditives(detail, params, duration);
+            const factor = perSecond && duration ? duration : 1;
+            return {
+                pricing: perSecond ? 'per-second' : 'per-output',
+                perSecond: perSecond ? base : null,
+                min: base.min * factor + extra.extraMin,
+                max: base.max * factor + extra.extraMax,
+                note: perSecond && !duration ? 'per-second rate; pass -p duration=<s> for a total' : undefined,
+            };
+        }
+    }
+    const cost = entry?.cost;
+    if (cost && Number.isFinite(Number(cost.min))) {
+        return { pricing: 'range', min: Number(cost.min), max: Number(cost.max) };
+    }
+    return { pricing: 'unknown', min: null, max: null };
+}
+
+function fmtCredits(value) {
+    if (value === null || value === undefined || !Number.isFinite(value)) return 'unknown';
+    if (Number.isInteger(value)) return String(value);
+    const digits = Math.abs(value) < 1 ? 1000 : 100;
+    return String(Math.round(value * digits) / digits);
+}
+
+function formatEstimate(est) {
+    if (est.min === null || est.min === undefined) {
+        if (est.perSecond) {
+            const rate = est.perSecond.min === est.perSecond.max
+                ? `${fmtCredits(est.perSecond.min)} credits/second`
+                : `${fmtCredits(est.perSecond.min)}-${fmtCredits(est.perSecond.max)} credits/second`;
+            return `${rate} (${est.note || 'rate only'})`;
+        }
+        return 'unknown';
+    }
+    if (est.max !== null && est.max !== undefined && est.max !== est.min) {
+        return `${fmtCredits(est.min)}-${fmtCredits(est.max)} credits${est.note ? ` (${est.note})` : ''}`;
+    }
+    return `${fmtCredits(est.min)} credits${est.note ? ` (${est.note})` : ''}`;
+}
+
+/** Params that drive price, with whether each came from the model default. */
+function priceRelevantParams(entry, given) {
+    const merged = paramsWithDefaults(entry, given);
+    const rows = [];
+    for (const key of ['resolution', 'duration']) {
+        if (merged[key] !== undefined) {
+            rows.push(`${key}=${JSON.stringify(merged[key])}${given[key] === undefined ? ' (default)' : ''}`);
+        }
+    }
+    for (const key of Object.keys(entry?.inputFiles || {})) {
+        if (merged[key] !== undefined) {
+            const value = merged[key];
+            const shown = Array.isArray(value) ? `${value.length} file(s)` : 'provided';
+            rows.push(`${key}=${shown}`);
+        }
+    }
+    return { merged, rows };
+}
+
+async function cmdEstimate(flags) {
+    const apiKey = (process.env.OXWAI_MEDIA_API_KEY || '').trim() || null;
+    const model = flags.get('m')?.[0];
+    if (!model) die(2, 'estimate requires -m <model> (run `models` to list ids)');
+    const params = buildParams(flags);
+    const entry = await getModelEntry(model, apiKey);
+    const { merged, rows } = priceRelevantParams(entry, params);
+    const duration = Number(merged.duration);
+    const est = estimateCost(entry, merged, Number.isFinite(duration) ? duration : null);
+    if (flags.has('json')) {
+        log(JSON.stringify({
+            model: entry.id,
+            pricing: est.pricing,
+            estimate: { min: est.min, max: est.max, unit: 'credits' },
+            perSecond: est.perSecond || null,
+            channels: est.channels,
+            assumed: merged,
+            note: est.note || null,
+            disclaimer: 'estimate only — final billing settles when the generation completes',
+        }, null, 2));
+        return;
+    }
+    const pricingExtra = est.pricing === 'eco-chain' && est.channels
+        ? ` (${est.channels} channels, cheapest picked at runtime)`
+        : '';
+    log(`[estimate] model=${entry.id} pricing=${est.pricing}${pricingExtra}`);
+    if (rows.length) log(`  assumed: ${rows.join(', ')}`);
+    if (est.perSecond && est.min !== null && Number.isFinite(Number(merged.duration))) {
+        const rate = est.perSecond.min === est.perSecond.max
+            ? `${fmtCredits(est.perSecond.min)} credits/s`
+            : `${fmtCredits(est.perSecond.min)}-${fmtCredits(est.perSecond.max)} credits/s`;
+        log(`  rate: ${rate} x ${merged.duration}s`);
+    }
+    log(`  est. ${formatEstimate(est)} — ESTIMATE ONLY; final billing settles when the generation completes`);
+}
+
 async function cmdModels(flags) {
     // With a key, use the authenticated v1 media catalog; without one, the public catalog
     const apiKey = (process.env.OXWAI_MEDIA_API_KEY || '').trim();
@@ -509,6 +742,10 @@ async function cmdModels(flags) {
         if (item && typeof item === 'object' && item.id) {
             const parts = [String(item.id)];
             if (item.type) parts.push(`type=${item.type}`);
+            if (item.seriesId) parts.push(`series=${item.seriesId}`);
+            const isEco = String(item.id).endsWith('-eco')
+                || (Array.isArray(item.ecoChain) && item.ecoChain.length > 0);
+            if (isEco) parts.push('eco');
             const cost = summarizeCostItem(item.cost);
             if (cost) parts.push(cost);
             log(parts.join('  '));
@@ -516,7 +753,8 @@ async function cmdModels(flags) {
             log(String(item));
         }
     }
-    log('\n(run with --json for the full catalog: per-model params contract, modes, limits, cost)');
+    log('\n(eco = dynamically-priced economical variant; run `estimate -m <id>` for a params-aware cost estimate,');
+    log(' or --json for the full catalog: per-model params contract, modes, limits, cost)');
 }
 
 async function submitTask(model, params, auth) {
@@ -645,6 +883,7 @@ async function main() {
     }
     try {
         if (command === 'models') await cmdModels(flags);
+        else if (command === 'estimate') await cmdEstimate(flags);
         else if (command === 'gen') await cmdGen(flags);
         else if (command === 'task') await cmdTask(flags);
         else if (command === 'poll') await cmdPoll(flags);

@@ -5,6 +5,7 @@ Feature-equivalent sibling of oxwai.mjs — same commands, flags, output
 format and exit codes. Use whichever runtime the machine has.
 
   models [--json]                     list models from the public catalog
+  estimate -m <model> [-p k=v]...     estimate the credits cost from catalog pricing
   gen -m <model> [-p k=v]...          synchronous generation, auto-download
   task -m <model> [-p k=v]...         async task: submit + poll + download
   poll --task-id <id>                 resume polling an existing task
@@ -288,6 +289,189 @@ def summarize_cost_item(cost):
     return str(cost)
 
 
+# ---------------- cost estimation ----------------
+
+def tier_match_score(when, params):
+    """Specificity of a tier `when` clause against params, or -1 when it does not match."""
+    if not isinstance(when, dict) or not when:
+        return 0
+    score = 0
+    for key, cond in when.items():
+        value = (params or {}).get(key)
+        if isinstance(cond, dict):
+            if isinstance(value, list):
+                count = len(value)
+            elif isinstance(value, str) and value:
+                count = 1
+            elif isinstance(value, (int, float)):
+                count = value
+            else:
+                count = 0
+            if not count > cond.get('gt', float('-inf')):
+                return -1
+        else:
+            a = value.lower() if isinstance(value, str) and isinstance(cond, str) else value
+            b = str(cond).lower() if isinstance(cond, str) else cond
+            if a != b:
+                return -1
+        score += 1
+    return score
+
+
+def tier_rate_range(tiers, params):
+    """Best-matching tier rate, or the min-max spread across tiers when nothing matches."""
+    best, best_score = None, -1
+    for tier in tiers or []:
+        score = tier_match_score(tier.get('when'), params)
+        if score >= 0 and score > best_score:
+            best, best_score = tier, score
+    if isinstance(best, dict) and isinstance(best.get('credits'), (int, float)):
+        return {'min': best['credits'], 'max': best['credits']}
+    values = [t.get('credits') for t in (tiers or []) if isinstance(t, dict)
+              and isinstance(t.get('credits'), (int, float))]
+    if not values:
+        return None
+    return {'min': min(values), 'max': max(values)}
+
+
+def input_count(params, field):
+    if not field:
+        return 0
+    for key in (field, f'{field}_urls', f'{field}_url', f'{field}s'):
+        value = (params or {}).get(key)
+        if isinstance(value, list):
+            return len(value)
+        if isinstance(value, str) and value:
+            return 1
+        if isinstance(value, (int, float)):
+            return value
+    return 0
+
+
+def estimate_additives(cost_detail, params, duration):
+    extra_min = extra_max = 0.0
+    for additive in (cost_detail or {}).get('additives') or []:
+        count = input_count(params, additive.get('field'))
+        if not count:
+            continue
+        per_unit = additive.get('perUnit')
+        if isinstance(per_unit, (int, float)):
+            extra_min += per_unit * count
+            extra_max += per_unit * count
+        elif isinstance(additive.get('perInputSecond'), dict):
+            rate = tier_rate_range(additive['perInputSecond'].get('tiers'), params)
+            if rate:
+                table = additive['perInputSecond'].get('minTotalSeconds') or {}
+                raw = table.get(str(duration), table.get(duration))
+                seconds = raw if isinstance(raw, (int, float)) else (duration or 0)
+                extra_min += rate['min'] * seconds
+                extra_max += rate['max'] * seconds
+    return extra_min, extra_max
+
+
+def params_with_defaults(entry, params):
+    merged = dict(params or {})
+    for key, contract in (entry.get('params') or {}).items():
+        if merged.get(key) is None and isinstance(contract, dict) and contract.get('default') is not None:
+            merged[key] = contract['default']
+    return merged
+
+
+def estimate_cost(entry, params, duration):
+    """Params-aware cost estimate from catalog pricing."""
+    eco_chain = [c for c in (entry.get('ecoChain') or []) if isinstance(c, dict)]
+    if eco_chain:
+        rate_min = rate_max = None
+        for channel in eco_chain:
+            cost = channel.get('cost') or {}
+            rate = tier_rate_range((channel.get('costDetail') or {}).get('tiers'), params)
+            if rate is None and isinstance(cost.get('min'), (int, float)):
+                rate = {'min': cost['min'], 'max': cost.get('max', cost['min'])}
+            if rate is None:
+                continue
+            rate_min = rate['min'] if rate_min is None else min(rate_min, rate['min'])
+            rate_max = rate['max'] if rate_max is None else min(rate_max, rate['max'])
+        if rate_min is None:
+            return {'pricing': 'eco-chain', 'min': None, 'max': None, 'per_second': None, 'channels': len(eco_chain)}
+        return {
+            'pricing': 'eco-chain',
+            'per_second': {'min': rate_min, 'max': rate_max},
+            'min': rate_min * duration if duration else None,
+            'max': rate_max * duration if duration else None,
+            'channels': len(eco_chain),
+            'note': 'dynamic pricing across the eco channel chain; the cheapest channel is picked at runtime',
+        }
+    detail = entry.get('costDetail') or {}
+    tiers = detail.get('tiers')
+    if (isinstance(tiers, list) and tiers) or detail.get('credits') is not None:
+        # A best-matching tier is more specific than the flat credits number.
+        base = tier_rate_range(tiers, params)
+        if base is None:
+            base = {'min': detail['credits'], 'max': detail['credits']}
+        per_second = detail.get('baseUnit') == 'perOutputSecond'
+        extra_min, extra_max = estimate_additives(detail, params, duration)
+        factor = duration if per_second and duration else 1
+        return {
+            'pricing': 'per-second' if per_second else 'per-output',
+            'per_second': {'min': base['min'], 'max': base['max']} if per_second else None,
+            'min': base['min'] * factor + extra_min,
+            'max': base['max'] * factor + extra_max,
+            'note': None if (per_second and duration) or not per_second
+                    else 'per-second rate; pass -p duration=<s> for a total',
+        }
+    cost = entry.get('cost') or {}
+    if isinstance(cost.get('min'), (int, float)):
+        return {'pricing': 'range', 'min': cost['min'], 'max': cost.get('max', cost['min']),
+                'per_second': None}
+    return {'pricing': 'unknown', 'min': None, 'max': None, 'per_second': None}
+
+
+def fmt_credits(value):
+    if not isinstance(value, (int, float)):
+        return 'unknown'
+    if float(value).is_integer():
+        return str(int(value))
+    return str(round(value, 3 if abs(value) < 1 else 2))
+
+
+def _num(value):
+    """int when the value is integral, so JSON prints 945 instead of 945.0."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def format_estimate(est):
+    if est['min'] is None:
+        per_second = est.get('per_second')
+        if per_second:
+            rate = (f'{fmt_credits(per_second["min"])} credits/second'
+                    if per_second['min'] == per_second['max']
+                    else f'{fmt_credits(per_second["min"])}-{fmt_credits(per_second["max"])} credits/second')
+            return f'{rate} ({est.get("note") or "rate only"})'
+        return 'unknown'
+    if est['max'] is not None and est['max'] != est['min']:
+        base = f'{fmt_credits(est["min"])}-{fmt_credits(est["max"])} credits'
+    else:
+        base = f'{fmt_credits(est["min"])} credits'
+    return f'{base} ({est["note"]})' if est.get('note') else base
+
+
+def price_relevant_params(entry, given):
+    merged = params_with_defaults(entry, given)
+    rows = []
+    for key in ('resolution', 'duration'):
+        if merged.get(key) is not None:
+            mark = ' (default)' if given.get(key) is None else ''
+            rows.append(f'{key}={json.dumps(merged[key], ensure_ascii=False)}{mark}')
+    for key in (entry.get('inputFiles') or {}):
+        if merged.get(key) is not None:
+            value = merged[key]
+            shown = f'{len(value)} file(s)' if isinstance(value, list) else 'provided'
+            rows.append(f'{key}={shown}')
+    return merged, rows
+
+
 def unwrap_envelope(payload):
     if isinstance(payload, dict) and 'data' in payload and 'code' in payload:
         return payload.get('data') or {}
@@ -386,11 +570,47 @@ def redact_params(params):
 
 
 def print_dry_run(command, entry, params):
-    estimated = summarize_cost_item(entry.get('cost')) or 'unknown'
+    merged = params_with_defaults(entry, params)
+    duration = merged.get('duration') if isinstance(merged.get('duration'), (int, float)) else None
+    est = estimate_cost(entry, merged, duration)
     log(f'[dry-run] no billable API call was made; model={entry["id"]} taskBased={entry.get("taskBased")}')
-    log(f'[dry-run] estimated cost: {estimated}')
+    log(f'[dry-run] estimated cost: {format_estimate(est)}')
     log(json.dumps({'command': command, 'model': entry['id'], 'params': redact_params(params)},
                    ensure_ascii=False, indent=2))
+
+
+def cmd_estimate(args):
+    key = os.environ.get('OXWAI_MEDIA_API_KEY', '').strip() or None
+    params = build_params(args.p, args.params_json)
+    entry = get_model_entry(args.model, key)
+    merged, rows = price_relevant_params(entry, params)
+    duration = merged.get('duration') if isinstance(merged.get('duration'), (int, float)) else None
+    est = estimate_cost(entry, merged, duration)
+    if args.json:
+        log(json.dumps({
+            'model': entry['id'],
+            'pricing': est['pricing'],
+            'estimate': {'min': _num(est['min']), 'max': _num(est['max']), 'unit': 'credits'},
+            'perSecond': est.get('per_second'),
+            'channels': est.get('channels'),
+            'assumed': merged,
+            'note': est.get('note'),
+            'disclaimer': 'estimate only — final billing settles when the generation completes',
+        }, ensure_ascii=False, indent=2))
+        return
+    extra = f' ({est["channels"]} channels, cheapest picked at runtime)' \
+        if est['pricing'] == 'eco-chain' and est.get('channels') else ''
+    log(f'[estimate] model={entry["id"]} pricing={est["pricing"]}{extra}')
+    if rows:
+        log(f'  assumed: {", ".join(rows)}')
+    per_second = est.get('per_second')
+    if per_second and est['min'] is not None and duration is not None:
+        rate = (f'{fmt_credits(per_second["min"])} credits/s'
+                if per_second['min'] == per_second['max']
+                else f'{fmt_credits(per_second["min"])}-{fmt_credits(per_second["max"])} credits/s')
+        log(f'  rate: {rate} x {duration}s')
+    log('  est. ' + format_estimate(est)
+        + ' — ESTIMATE ONLY; final billing settles when the generation completes')
 
 
 def cmd_models(args):
@@ -415,13 +635,20 @@ def cmd_models(args):
             parts = [str(item['id'])]
             if item.get('type'):
                 parts.append(f'type={item["type"]}')
+            if item.get('seriesId'):
+                parts.append(f'series={item["seriesId"]}')
+            is_eco = str(item['id']).endswith('-eco') or bool(item.get('ecoChain'))
+            if is_eco:
+                parts.append('eco')
             cost = summarize_cost_item(item.get('cost'))
             if cost:
                 parts.append(cost)
             log('  '.join(parts))
         else:
             log(str(item))
-    log('\n(run with --json for the full catalog: per-model params contract, modes, limits, cost)')
+    log('')
+    log('(eco = dynamically-priced economical variant; run `estimate -m <id>` for a params-aware cost estimate,')
+    log(' or --json for the full catalog: per-model params contract, modes, limits, cost)')
 
 
 def cmd_gen(args):
@@ -516,6 +743,13 @@ def build_parser():
     p_models = sub.add_parser('models', help='list models from the public catalog')
     p_models.add_argument('--json', action='store_true', help='print the full catalog JSON')
 
+    p_est = sub.add_parser('estimate', help='estimate the credits cost of one call from catalog pricing')
+    p_est.add_argument('-m', '--model', required=True)
+    p_est.add_argument('-p', dest='p', action='append', metavar='key=value',
+                       help='engine param, repeatable; omitted params use the model default')
+    p_est.add_argument('--params-json', default=None)
+    p_est.add_argument('--json', action='store_true', help='print the structured estimate JSON')
+
     p_gen = sub.add_parser('gen', help='synchronous generation')
     p_gen.add_argument('-m', '--model', required=True)
     p_gen.add_argument('-p', dest='p', action='append', metavar='key=value',
@@ -553,6 +787,8 @@ def main():
     try:
         if args.command == 'models':
             cmd_models(args)
+        elif args.command == 'estimate':
+            cmd_estimate(args)
         elif args.command == 'gen':
             cmd_gen(args)
         elif args.command == 'task':
