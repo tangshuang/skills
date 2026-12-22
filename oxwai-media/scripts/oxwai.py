@@ -86,13 +86,30 @@ def hint_for_status(status):
     return ''
 
 
+IS_WINDOWS = os.name == 'nt'
+
+
+def api_key_setup_hint():
+    """Platform-aware instructions for setting up the API key."""
+    if IS_WINDOWS:
+        return (
+            'Get one from the Oxwai console (it starts with ak_), then persist it (visible to NEW processes only):\n'
+            '  setx OXWAI_MEDIA_API_KEY ak_xxx\n'
+            'and restart the terminal / Claude Code so spawned processes inherit it.\n'
+            'Current session only:\n'
+            "  PowerShell:  $env:OXWAI_MEDIA_API_KEY = 'ak_xxx'\n"
+            '  cmd:         set OXWAI_MEDIA_API_KEY=ak_xxx\n'
+            '  Git Bash:    export OXWAI_MEDIA_API_KEY=ak_xxx')
+    return ('Get one from the Oxwai console (it starts with ak_), then:\n'
+            "  echo 'export OXWAI_MEDIA_API_KEY=ak_xxx' >> ~/.zshenv && source ~/.zshenv")
+
+
 def require_api_key():
     key = os.environ.get('OXWAI_MEDIA_API_KEY', '').strip()
     if not key:
         raise CliError(
             '[config] OXWAI_MEDIA_API_KEY is not set.\n'
-            'Get one from the Oxwai console (it starts with ak_), then:\n'
-            "  echo 'export OXWAI_MEDIA_API_KEY=ak_xxx' >> ~/.zshenv && source ~/.zshenv", exit_code=2)
+            f'{api_key_setup_hint()}', exit_code=2)
     return key
 
 

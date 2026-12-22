@@ -53,7 +53,10 @@ die() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
 require_key() {
     [ -n "$KEY" ] || die "[config] OXWAI_MEDIA_API_KEY is not set.
 Get one from the Oxwai console (it starts with ak_), then:
-  echo 'export OXWAI_MEDIA_API_KEY=ak_xxx' >> ~/.zshenv && source ~/.zshenv" 2
+  echo 'export OXWAI_MEDIA_API_KEY=ak_xxx' >> ~/.zshenv && source ~/.zshenv
+(Windows: this sh runner needs Git Bash or WSL. Persist the key machine-wide with
+  setx OXWAI_MEDIA_API_KEY ak_xxx
+ from cmd/PowerShell and restart the terminal, or export it in your ~/.bashrc.)" 2
 }
 
 hint_for() { # hint_for <http_code>

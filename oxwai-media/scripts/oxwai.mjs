@@ -148,10 +148,28 @@ function parseArgv(argv) {
     return { command, flags, positional };
 }
 
+const IS_WINDOWS = process.platform === 'win32';
+
+/** Platform-aware instructions for setting up the API key. */
+function apiKeySetupHint() {
+    if (IS_WINDOWS) {
+        return [
+            'Get one from the Oxwai console (it starts with ak_), then persist it (visible to NEW processes only):',
+            '  setx OXWAI_MEDIA_API_KEY ak_xxx',
+            'and restart the terminal / Claude Code so spawned processes inherit it.',
+            'Current session only:',
+            "  PowerShell:  $env:OXWAI_MEDIA_API_KEY = 'ak_xxx'",
+            '  cmd:         set OXWAI_MEDIA_API_KEY=ak_xxx',
+            '  Git Bash:    export OXWAI_MEDIA_API_KEY=ak_xxx',
+        ].join('\n');
+    }
+    return "Get one from the Oxwai console (it starts with ak_), then:\n  echo 'export OXWAI_MEDIA_API_KEY=ak_xxx' >> ~/.zshenv && source ~/.zshenv";
+}
+
 function requireApiKey() {
     const key = (process.env.OXWAI_MEDIA_API_KEY || '').trim();
     if (!key) {
-        die(2, `[config] OXWAI_MEDIA_API_KEY is not set.\nGet one from the Oxwai console (it starts with ak_), then:\n  echo 'export OXWAI_MEDIA_API_KEY=ak_xxx' >> ~/.zshenv && source ~/.zshenv`);
+        die(2, `[config] OXWAI_MEDIA_API_KEY is not set.\n${apiKeySetupHint()}`);
     }
     return key;
 }
