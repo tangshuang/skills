@@ -1,271 +1,508 @@
-# 可灵 4.5 动漫打斗视频创作(Kling anime-combat)
+# Kling 4.5 anime-combat video creation
 
-> **来源**:李岳《Kling 4.5 Preview 内容过审保姆级教程》方法论(X @liyue_ai,2026-12-19)的 kling-pe 技能(主方法论 + 动漫打斗导演层),经 oxwai-media 适配。本文件自足可用:从用户粗想法直达一条已提交的可灵生成任务。
+> **Source**: adapted for oxwai-media from the kling-pe skill built on Li Yue's field-tested
+> "Kling 4.5 Preview moderation-safe playbook" methodology (X @liyue_ai, 2026-12-19), including
+> its anime-combat direction layer. This file is self-contained: it takes a rough user idea all
+> the way to a submitted Kling generation task.
 
-## 何时启用
+## When to load this
 
-用户要做**动画形态的打斗/对决视频**且点名可灵,或虽未点名模型但题材命中以下任一:
+The user wants an **animated fight / duel video** on Kling, or names no model but the brief
+matches any of:
 
-- 触发词:「可灵」「Kling」「kling 4.5」「可灵提示词」「动漫打斗」「动画打斗」「动画对决」「二次元打斗」「作画」「二创视频」「anime fight」「anime combat」「sakuga」
-- 题材信号:2D 动漫 / 赛璐璐 / 2.5D / 国漫 CG 的交手、对决、混战;影视游戏 IP 二创打斗(易触发版权审核的高危区)
+- Trigger words: "可灵", "Kling", "kling 4.5", "动漫打斗", "动画打斗", "二次元打斗", "作画",
+  "二创视频", "anime fight", "anime combat", "sakuga", "fight scene"
+- Subject signals: 2D anime / cel / 2.5D / Chinese 3D-animation duels, brawls, showdowns;
+  film/game IP fan-made combat (the high-risk zone for copyright moderation)
 
-命中后:先读本文件全文,再落笔。不命中但用户点名可灵(如写实题材)→ 只用 Step 1-4 + Step 6,跳过 Step 5 导演层。
+On a match: read this whole file before writing anything. If the user names Kling but the brief
+is **not** animated combat (e.g. live-action realism), use only Steps 1-4 + Step 6 and skip the
+Step 5 direction layer.
 
-## 模型解析(eco 优先,从实时目录模糊匹配)
+Write the compiled prompt in the user's language — Chinese and English both work on Kling; the
+four-segment headers below are given in English with Chinese equivalents. Terminology pairs
+(English + Chinese written together) are the most robust across moderation channels.
 
-**目录是唯一事实来源,模型 id 会漂移,每次都重新解析,不要硬编码。**
+## Model resolution (eco first, fuzzy-matched against the live catalog)
+
+**The catalog is the single source of truth and ids drift — re-resolve every time; never
+hardcode.**
 
 ```bash
-node scripts/oxwai.mjs models            # 快速列表,看 series=kling 行
-node scripts/oxwai.mjs models --json     # 核对匹配条目的 params/capability/limits
+node scripts/oxwai.mjs models            # quick list; look for series=kling rows
+node scripts/oxwai.mjs models --json     # verify the matched entry's params/capability/limits
 ```
 
-解析规则(按序):
+Resolution rules, in order:
 
-1. **模糊匹配**:在 `series=kling` 的条目里找 id 同时含 `kling` 与 `4.5` 的模型(用户说「kling-4.5」时,实际 id 可能是 `kling-4.5-eco`、`kling-v4.5-preview` 这类拼写不一致的变体)。
-2. **eco 优先(本流程的既定偏好)**:命中多个时默认选带 `-eco` 后缀的;用一句话报出选择与 `estimate` 预估价,并提及标准版的存在(定价固定,适合要求成本可预期的场景)。不再走通用流程的双版本询问菜单。
-3. **回退**:目录里没有 4.5 时,选 kling 系列里 `releasedAt` 最新的,并明确告知用户版本变化。
+1. **Fuzzy match**: among `series=kling` entries, find ids containing both `kling` and `4.5`
+   (a user saying "kling-4.5" may map onto inconsistent spellings such as `kling-4.5-eco` or
+   `kling-v4.5-preview`).
+2. **Eco first (the standing preference for this flow)**: when several match, default to the
+   `-eco`-suffixed one; state the pick plus its `estimate` in one line, and mention the standard
+   twin exists (fixed pricing, for when cost predictability matters). Skip the generic
+   both-variants question menu.
+3. **Fallback**: if no 4.5 exists in the catalog, take the newest kling-series entry by
+   `releasedAt` and tell the user about the version change.
 
-### 两个 4.5 模型的能力差异(写作时快照,以实时目录为准)
+### The two 4.5 twins (snapshot at time of writing — verify against the live catalog)
 
-| | `kling-4.5-eco`(默认选它) | `kling-v4.5-preview` |
+| | `kling-4.5-eco` (default pick) | `kling-v4.5-preview` |
 |---|---|---|
-| 定位 | 多图参考,动态低价 | 适合动画创作,高级感分镜 |
-| 参考能力 | **1-6 张全能参考图**,提示词用 `@图1`~`@图6` 绑定 | **单张首帧参考**(可选尾帧,须与首帧同给) |
-| 模式 | reference / t2v | i2v / t2v |
-| 时长·分辨率 | 3-45 秒;480p(低价样片)/ 1080p(正片) | 同左 |
-| 画幅 | 16:9(默认)/ 4:3 / 21:9 / 1:1 / 3:4 / 9:16 | t2v 同左;i2v 跟随首帧,不可选 |
-| 计费 | eco 比价链,动态(快照:约 25 cr/s@480p、62 cr/s@1080p) | 按秒计费(快照:50 cr/s@480p、185 cr/s@1080p) |
-| 命令 | `task`(taskBased) | `task`(taskBased) |
+| Positioning | Multi-image reference, dynamic low pricing | Great for animation, cinematic shots |
+| Reference ability | **1-6 all-round reference images**, bound in the prompt as `@图1`~`@图6` (Chinese prompt) / `@Image1`~`@Image6` (English prompt) | **Single first-frame image** (optional last frame, must pair with the first) |
+| Modes | reference / t2v | i2v / t2v |
+| Duration · resolution | 3-45 s; 480p (cheap draft) / 1080p (final) | same |
+| Aspect ratio | 16:9 (default) / 4:3 / 21:9 / 1:1 / 3:4 / 9:16 | same for t2v; i2v follows the first frame, not selectable |
+| Pricing | eco price-comparison chain, dynamic (snapshot: ~25 cr/s @480p, 62 cr/s @1080p) | per-second (snapshot: 50 cr/s @480p, 185 cr/s @1080p) |
+| Command | `task` (taskBased) | `task` (taskBased) |
 
-**参考策略因此分支**(原方法论假设可灵仅单张首帧;oxwai 的 eco 变体支持全能参考,策略升级):
+**The reference strategy branches on this** (the source methodology assumed Kling takes only a
+single first frame; the oxwai eco twin supports all-round reference, so the strategy upgrades):
 
-- **eco 默认路径(多图分绑)**:角色图与场景图**分开传**——`@图1`=主角、`@图2`=对手、`@图3`=场景/地标,不必再做同比例合帧。各参考图内容单一人/物时还原度最高。
-- **preview 路径(单图合帧)**:沿用原方法论——需要出场的人物造型与统一画风做进**同一张**首帧图,参考图宽高比与目标画幅严格一致(16:9 视频配 16:9 首帧),避免强行裁切致开场变形或画风漂移。
-- **纯文生**:无参考图时为前 1-3 秒设计高辨识度构图钩子(器物内侧鱼眼仰拍、极端低角度逆光剪影、道具倒影透视)。
+- **Eco default path (split binding)**: pass character and scene images **separately** —
+  `@Image1` = hero, `@Image2` = rival, `@Image3` = scene/landmark. No same-ratio composite frame
+  needed. Reference images with a single subject each give the highest fidelity.
+- **Preview path (single composite frame)**: follow the source methodology — put every on-screen
+  character's design and the unified art style into **one** first-frame image whose aspect ratio
+  exactly matches the target video (a 16:9 video gets a 16:9 first frame); otherwise the forced
+  crop deforms the opening or drifts the style.
+- **Pure text-to-video**: with no reference images, design a high-recognition opening hook for
+  the first 1-3 s (fisheye low-angle from inside a prop, extreme backlit silhouette, a reflection
+  in a weapon).
 
-### 成本锚点(动态,以 `estimate` 输出为准)
+### Cost anchors (dynamic — trust the `estimate` output)
 
-eco 45 秒:480p ≈ 1125 / 1080p ≈ 2790;eco 5 秒:480p ≈ 125。**长视频是真金白银,务必先 480p 样片**(见「生成路径」)。
+Eco 45 s: ≈1125 @480p / ≈2790 @1080p; eco 5 s: ≈125 @480p. **Long videos are real money:
+always draft at 480p first** (see "Generation path").
 
-## 提示词编译六步
+## Compiling the prompt — six steps
 
-职责:把用户的创意、粗想法或草稿,编译为画面清晰、风格稳定、叙事连贯、不触发版权与安全风控的可灵提示词。用户给得越粗,编排承担越多。
+Mission: compile the user's idea, rough sketch, or draft into a Kling prompt that is sharp,
+style-stable, narratively coherent, and unlikely to trip copyright or safety moderation. The
+rougher the input, the more this file orchestrates.
 
-不可违反的原则:
+Non-negotiable principles:
 
-1. **意图优先**:不改用户设定的人物身份与数量、关键道具、场景、事件因果与结局;用户写明的主体、景别、风格、颜色照办。
-2. **结构优先**:一律进标准四段结构重组,不做同义改写;已结构完整的分镜草稿可保留分段与时间轴,但仍补齐规格锁定与声画段。
-3. **专有名词零残留**:提示词内不得出现任何作品名、角色名、组织名、招式名、原作地名,含否定形式的提及。
-4. **单一最佳版本**:默认只输出一条判断后最合适的提示词;用户明确要求对比才多条。宽泛主题且用户想先挑方向 → 先给 3-5 个创意方案待选。
-5. **只写可提交内容**:分析过程、过审技巧、修改理由一律不进提示词,写在代码块外的交付说明里。
-6. **最少澄清**:能合理判断的直接完成,只对改变核心结果的歧义合并问一次。
+1. **Intent first**: never change the characters and their number, key props, setting, causal
+   chain, or outcome the user set; subjects, shot sizes, styles, and colors the user stated are
+   obeyed as written.
+2. **Structure first**: always reorganize into the standard four-segment structure — no synonym
+   rewriting. A draft that is already well-structured may keep its segmentation and timeline, but
+   must still gain the spec lock and the sound segment.
+3. **Zero proper nouns**: no series names, character names, organization names, technique names,
+   or canon place names anywhere in the prompt — including mentions in negated form.
+4. **One best version**: output exactly one prompt, the best-judged one; multiple versions only
+   when the user explicitly asks to compare. On a broad topic where the user wants to pick a
+   direction first, offer 3-5 concept options before the full prompt.
+5. **Only submittable content**: analysis, moderation tactics, and revision reasons never go
+   inside the prompt — put them in the delivery notes outside the code block.
+6. **Minimal clarification**: complete anything reasonably inferable; merge remaining
+   result-changing ambiguities into one question.
 
-### Step 1:规格与参考策略
+### Step 1: Specs and reference strategy
 
-先定四项规格写进提示词首段:画幅(默认 16:9)、时长(默认 45 秒,3-45 取值)、分辨率(样片 480p / 成片 1080P)、画风流派(剧场版赛璐璐 / 90 年代胶片 / 荧光波普 / 浮世绘 / 3A 实机 / 实拍电影等)。
+Fix four specs and write them into the prompt's first segment: aspect ratio (default 16:9),
+duration (default 45 s, range 3-45), resolution (480p draft / 1080p final), and art-style school
+(theatrical cel, 90s film, fluorescent pop, ukiyo-e, AAA game capture, live-action cinema, …).
 
-**媒介硬锁定**:写明核心渲染质感与光学特征 + 反向约束防漂移——2D 写「禁止转为 3D 建模或写实 CG」;写实写「禁止廉价塑料 CG 质感」;游戏实机锁视角与 HUD 纪律。
+**Hard medium lock**: state the core render feel and optical signature plus a negative constraint
+against drift — for 2D, "no 3D modeling or photoreal CG"; for photoreal, "no cheap plastic CG
+look"; for game capture, lock the camera perspective and HUD discipline.
 
-参考策略按上一节「能力差异」分支选定(eco 多图分绑 / preview 同比例合帧 / 纯文生钩子)。开局两种最稳:**单人亮相**——首帧或 @图1 只放主角特写,前 3-4 秒锁稳五官服饰勾线,第 4 秒对手破框突袭入战;**双人对峙**——双方按站位同框,第 0 秒零帧起手互攻。多人出场 → 多片段各锁 1-2 人,或群像正面特写。
+Pick the reference strategy per the capability table above (eco split binding / preview
+same-ratio composite / pure-t2v opening hook). Two most stable openings: **solo reveal** — the
+first frame (or `@Image1`) holds a single hero close-up, letting the model lock face, costume,
+and line quality for 3-4 s before the rival breaks into frame; **standoff** — both fighters
+on-screen in stance, exchanging blows from second zero. Many characters → several clips locking
+1-2 each, or one frontal group close-up.
 
-### Step 2:版权与风控脱敏(视觉转译)
+### Step 2: Copyright and moderation de-sensitization (visual translation)
 
-平台审核是**大模型语义级版权判断 + 高危动作词共现风控**,只删作品名和角色名仍会被拦截。思路:给一个完全没看过原作的画师下需求——只写肉眼可见的几何形状、颜色、材质、光影与物理运动。
+The platform reviews with **semantic-level LLM copyright judgment + risky-action word
+co-occurrence screening** — deleting the series and character names alone still gets caught.
+Think of it as briefing an artist who has never seen the original: describe only the visible
+geometry, colors, materials, lighting, and physical motion.
 
-| 维度 | 严禁 | 视觉转译写法 |
+| Dimension | Forbidden | Visual-translation writing |
 |---|---|---|
-| 角色与组织 | 作品 IP 名、角色姓名、组织名、阵营名、商标名 | 拆为发型发色、脸部特征、护额配饰、服装剪裁、主色纹样(如「纯黑立领长风衣绣绯红祥云纹」) |
-| 道具、招式与异能 | 招式名、瞳术名、必杀技专称、神兵法术名 | 拆为形态、色彩、尺寸与动态(如「猩红虹膜中三枚漆黑逗号旋转咬合为三叶风车纹」「三十米半透明橘红流光武士铠甲巨像」) |
-| 高危动作与词根 | 爆炸、轰碎、刺穿、血腥、斩杀、折磨、恐怖、毁灭、狂暴 | 同等视觉张力的安全词:盛放、激荡、震退、瓦解、掠过衣袍、精神压迫、绯红满月、化作光尘或余烬消散、喜剧化退场 |
+| Characters & organizations | Series/IP names, character names, org/faction names, trademarks | Decompose into hair style and color, facial features, headband/accessories, garment cut, palette and motifs (e.g. "black mandarin-collar long coat embroidered with crimson cloud patterns") |
+| Props, techniques & powers | Named moves, eye-technique names, signature finishing-move titles, legendary weapons/spells | Decompose into shape, color, size, motion (e.g. "three black commas in a crimson iris rotating and interlocking into a three-leaf pinwheel", "a thirty-meter translucent orange-glowing samurai-armor colossus") |
+| High-risk action word roots | 爆炸 explode, 轰碎 blast apart, 刺穿 impale, 血腥 gore, 斩杀 slay, 折磨 torment, 恐怖 horror, 毁灭 destroy, 狂暴 berserk | Same visual force, safe words: bloom, surge, knock back, crumble, sweep past the robes, oppressive presence, crimson full moon, dissolve into light dust or embers, comedic exit |
 
-两条硬纪律:
+Two hard disciplines:
 
-- **共现排查**:同一长提示词里不得同时出现「现代城市/地铁/校园/高楼/人群密集地」与「爆/炸/轰/毁/击」类词根,共现整段打回。
-- **转译通则**:只写「长什么样、什么颜色、怎么动」,绝不写「叫什么名字」。对动漫、影视、游戏 IP 通用。
+- **Co-occurrence screening**: within one long prompt, never combine "modern city / subway /
+  campus / high-rises / dense crowds" with word roots like "explode / blast / bombard / destroy
+  / strike" — the co-occurrence gets the whole segment rejected.
+- **Translation rule**: write only "what it looks like, what color, how it moves" — never "what
+  it is called". Works for anime, film, and game IP alike.
 
-### Step 3:场景工程(干爽气候 + 地标锚点)
+### Step 3: Scene engineering (dry climate + landmark anchor)
 
-过审与锁人之外,最易翻车的是**画面发糊**与**场景出戏**。
+Beyond passing review and locking characters, the two most common failures are **mushy frames**
+and **off-world scenes**.
 
-- **气候做减法**:密集雨丝、水雾、浓烟、剧烈晃动的细碎树叶是高频噪点,会吃掉动态算力把勾线洗糊。除非用户强需求,默认万里无云晴天、清晰黄昏或清朗明月夜,并在规格段写死「无雨、无雾、无水汽遮挡、画面通透锐利」。
-- **地标做锚点**:不为画面干净换成违和通用空地(纯白石柱广场放进日漫角色立刻出戏)。不写原作地名,但精准写入最具辨识度的建筑与地形符号,如:忍者村落风——和式深色瓦顶、木质阁楼、黑色电线杆与架空电线、暖黄木灯笼青石街,远处山崖并排四张巨型人物石像,夜悬澄澈圆月;峡谷终战风——两侧面对面结印的百米巨型石像、宽阔瀑布与黄昏晚霞;异空间风——深灰暗调虚空中高低错落、棱角分明的巨型立方体石柱。
-- **画风硬锁定**:风格段明确声明目标质感与反向约束,如「严格锁定纯 2D 手绘赛璐璐平涂与刀锋般锋利的深色勾线,禁止转为 3D 建模或写实 CG,无对白、无字幕、无水印」。
+- **Subtract weather**: dense rain streaks, water mist, thick smoke, and violently fluttering
+  foliage are high-frequency noise that eats the model's motion budget and washes out crisp line
+  work. Unless the user insists, default to a cloudless sunny day, clear dusk, or a crisp
+  moonlit night — and lock it in the spec segment: "no rain, no fog, no water-vapor haze, frame
+ 通透 sharp and clear throughout".
+- **Anchor with landmarks**: don't swap the battlefield for a jarring generic clearing just to
+  keep the frame clean (a pure-white plaza of stone pillars instantly breaks the world for anime
+  characters). Never write canon place names — instead write the most recognizable architecture
+  and terrain signatures, e.g.: ninja-village style — dark traditional tiled roofs, wooden
+  turrets, crisscrossing black utility poles and overhead wires, warm lantern-lit flagstone
+  streets, four giant carved faces side by side on the distant cliff, a clear full moon; canyon
+  finale style — two hundred-meter stone figures facing each other in a hand-seal stance, a wide
+  waterfall and dusk glow; pocket-dimension style — jagged giant cube pillars staggered high and
+  low in dark-gray void.
+- **Hard style lock**: the style segment must state the target texture plus the negative
+  constraint, e.g. "strictly locked to pure 2D hand-drawn cel shading with razor-sharp dark line
+  work; no 3D modeling or photoreal CG; no dialogue, no subtitles, no watermark".
 
-### Step 4:四幕分镜与五项技法
+### Step 4: Four-act storyboard and five techniques
 
-只写「两人激烈打斗」会导致原地反复挥舞。编排前先过**导演三问**(一切题材通用):
+Writing just "two fighters battle fiercely" makes the model swing weapons in place on loop.
+Before choreographing, answer the **director's three questions** (all genres, not just combat):
 
-1. **观众此刻站在哪里看?**——每镜先定观看位置与视点(旁观读关系/贴身读速度/主观读处境),运镜从这一问推出,不从运镜词库里挑。
-2. **观众何时知道?**——关键信息(危险、反转、底牌)的揭晓时点:先于角色(悬念)、与角色同步(惊吓)、滞后于角色(回味)。同一伏笔线内保持一致,揭晓后回看要有伏笔线索。
-3. **笔墨花在哪?**——**详略法则**:决定胜负的接触瞬间、建立或颠覆空间关系的镜头、信息揭晓时刻三类写透写死;常规走位、过渡衔接、已确立节奏的重复交手放权给模型(写「持续高速互攻」加一两个代表动作)。判据:删掉或改写这段的演法后,观众必须看见的那一眼还能否保证——能就放权,不能就写死。
+1. **Where is the audience standing right now?** Fix the viewing position and viewpoint per shot
+   (bystander reads spatial relations / close tracking reads speed / POV reads predicament);
+   camera moves are derived from this answer, not picked from a lens-word list.
+2. **When does the audience know?** For each key reveal (danger, reversal, trump card), fix
+   whether it lands before the character (suspense), with the character (startle), or after
+   (relish). Stay consistent within one foreshadowing thread, and leave re-watchable clues.
+3. **Where does the ink go?** — **the detail-allocation rule**: three kinds of shots get written
+   out in full — the contact moment that decides the fight, the shot that establishes or
+   overturns spatial relations, and the moment information is revealed. Routine footwork,
+   transitions, and already-rhythmized exchanges are delegated to the model ("continuous
+   high-speed exchange" plus one or two representative moves). Test: if this passage were
+   rewritten another way, would the one look the audience must see still be guaranteed? If yes,
+   delegate; if no, write it out.
 
-按总时长硬拆幕次(45 秒四幕;30 秒压缩三幕;10-15 秒两三幕):
+Split the total duration into acts with clear progression (45 s → four acts; 30 s → three;
+10-15 s → two or three):
 
-| 幕次(45 秒基准) | 职责 | 要点 |
+| Act (45 s baseline) | Job | Key points |
 |---|---|---|
-| 0-11 秒 · 首帧承接与高速试探 | 顺滑接续首帧/参考图构图进入近身快攻 | 武器交锋与第一次短促爆发,确立攻防节奏 |
-| 11-22 秒 · 技能博弈与局势反转 | 战斗有来有回 | 标志性动作特写(结印、道具折射、分身、空间反制),攻防互换 |
-| 22-35 秒 · 核心高潮与变速节点 | 全片最具记忆点 | 3-4 秒子弹时间超慢镜后骤然变速回弹;或 2-3 秒高对比色盘反转的异空间压迫与强行挣脱 |
-| 35-45 秒 · 终极碰撞与慢镜收尾 | 收束 | 双方最强特效正面交汇,高速运镜收束为舒展慢镜大远景,角色在地标背景前定格 |
+| 0-11 s · opening handoff and high-speed probing | Smoothly carry the first-frame/reference composition into close-quarters fast offense | Weapon clashes and the first short burst; establish the offense-defense rhythm |
+| 11-22 s · technique trade-off and momentum reversal | A real back-and-forth | Signature-move close-ups (hand seals, prop refraction, clones, spatial counters); the advantage flips |
+| 22-35 s · core climax and the tempo-shift node | The most memorable beat of the film | A 3-4 s bullet-time ultra-slow shot snapping back to real time; or a 2-3 s high-contrast palette-inverted pocket-dimension crush and forceful escape |
+| 35-45 s · final collision and slow-motion ending | Resolve | The two strongest effects meet head-on; high-speed camera work resolves into a slow, wide establishing shot; the character freezes against the landmark backdrop |
 
-幕内嵌入五项提质技法:
+Embed five quality techniques inside the acts:
 
-1. **交替非常规运镜**:荷兰角倾斜贴地跟拍、瞬移甩镜快切、极限广角鱼眼、360 度贴身环绕、武器/道具绑定第一视角、180 度天空倒置翻转,借飞鸟、水滴、柱体扫镜的无缝遮屏转场。
-2. **残影与冲击帧**:高速动作明确写 `Smear Frames`(高速动态残影);硬碰或大招接触瞬间插 `0.3-0.5 秒纯黑白高对比手绘冲击帧`。核心高潮留一处「慢切快」变速节点。
-3. **精细特写给纯净背景**:结印手势、超微距瞳孔纹路、微表情、机械咬合特写时,背景切纯净晴空、深蓝夜空或纯色光幕。
-4. **声画卡点设计**:音效与配乐单列末段,写清具体拟音与卡点节点,不留白让模型乱配音。
-5. **特殊媒介镜头纪律**:游戏实机全程锁第三人称越肩或固定第一人称,极简 HUD 固定屏幕边缘;纪录片/访谈风保持克制手持或定机位。
+1. **Alternate unconventional camera moves**: Dutch-angle low ground tracking, whip-pan hard
+   cuts on teleport, extreme wide fisheye, 360° tight orbit, weapon/prop-locked POV, 180°
+   sky-flipped rotation, and seamless object-wipe transitions via birds, water droplets, pillars.
+2. **Smears and impact frames**: write `Smear Frames` explicitly into high-speed action; insert
+   a `0.3-0.5 s pure black-and-white high-contrast hand-drawn impact frame` at hard weapon
+   contact or ultimate-move impact. Keep exactly one "slow-then-fast" tempo-shift node at the
+   core climax.
+3. **Clean backgrounds for fine close-ups**: during hand-seal, extreme-macro iris-pattern, or
+   micro-expression close-ups, switch the background to a pure clear sky, deep-blue night, or a
+   flat light curtain.
+4. **Sound-picture sync design**: list SFX and music as their own final segment with concrete
+   foley and sync nodes — leave nothing blank for the model to score randomly.
+5. **Special-medium camera discipline**: game-capture stays locked to third-person over-shoulder
+   or fixed first-person with a minimal HUD pinned to the screen edge; documentary/interview
+   styles keep restrained handheld or locked-off frames.
 
-### Step 5:动漫打斗导演层(动画形态打斗时进入)
+### Step 5: The anime-combat direction layer (enter for animated fights)
 
-题材为动画形态(2D 手绘/赛璐璐/2.5D/国漫 CG)且含打斗/对决/交手意图时必用。目标:从「两人对轰特效」升级为「观众看得懂、有分量、有节奏的作画级交锋」。
+Use whenever the subject is an animated form (2D hand-drawn / cel / 2.5D / Chinese 3D animation)
+with fighting, dueling, or exchange intent. Goal: upgrade from "two characters blasting effects
+at each other" to "a legible, weighty, rhythmically directed sakuga exchange".
 
-**受方表现(打击感的来源)**——行业公理:一击有多重,看的是挨打的一方。
+**Receiver performance — where impact feel comes from.** Industry axiom: how hard a hit lands is
+read off the one taking it, not the one throwing it.
 
-- **受方三态**(重击的完整叙事):**顶住**——格挡臂形变、脚跟碾进地面、衣料绷紧,重心未失;**极限**——支撑点将失未失(膝弯压低、鞋跟撬起、掌根打滑),这一拍最值得精画;**失守**——支撑让位,重心交出去,位移、踉跄或倒地,方向服从来力方向。
-- **力的传导链**(每一环都可入画):接触点 → 接触局部形变 → 重心位移 → 支撑物响应(地面裂纹/梁柱晃动)→ 代价延续(下一拍同处承重时改姿、换手、退半步)。
-- **余势与后半段**:收招的踉跄、兵器的震颤回弹、被击飞者落地的二次弹跳,都是分量的延伸。攻方出手从「受方将呈现什么形变」反推着写。
-- **伤损是滚动的**:挨过的一拳要在后续动作里持续可见(护着肋侧出招、落地不敢用伤腿),不要打完就恢复。
+- **Receiver three states** (the complete narrative of a heavy blow): **Brace** — the receiver
+  absorbs the contact: blocking arm deforms, heel grinds into the ground, cloth goes taut, but
+  the center of gravity holds; **Strain** — the support is about to give (knee bends lower, heel
+  pries up, palm root slips) — this is the beat worth drawing most finely; **Break** — the
+  support gives way: the center of gravity is surrendered, displacement, stagger, or a fall,
+  direction obeying the incoming force.
+- **Force transmission chain** (every link can be on screen): contact point → local deformation
+  at contact → center-of-gravity displacement → support response (ground cracks / beams sway) →
+  cost carried forward (next beat on the same side re-positions, switches hands, steps back half
+  a pace).
+- **Follow-through and the back half**: the action ending is not the description ending — the
+  stagger while recovering stance, the weapon's spring-back tremor, the second bounce of the
+  knocked-away fighter are all extensions of the weight. Write the attacker's strike by working
+  backwards from "what deformation the receiver will show".
+- **Rolling damage**: a taken punch stays visible in later action (guarding the ribs while
+  striking, landing without trusting the hurt leg) — it does not reset.
 
-**作画语法**(术语模型认识、能显著改变观感,中英并写一次,后续用中文简称):
+**Sakuga grammar** (terms the model knows and that measurably change the look; write each once
+in English — pairing the Chinese equivalent once is the most robust across channels):
 
-| 术语 | 写法示例 | 作用 |
+| Term | Example phrasing | Effect |
 |---|---|---|
-| 一拍一/一拍二(on ones / on twos) | 「全程一拍二节奏,刀刃相交瞬间转一拍一」 | 决定性瞬间帧密度加倍 = 观感加速 |
-| Smear Frame(高速残影) | 「挥臂瞬间肢体拉伸成三道扇形残像(Smear Frames)」 | 动画独有的速度表达,优于真实运动模糊 |
-| Impact Frame(黑白冲击帧) | 「重拳命中瞬间插入 0.2 秒纯黑白高对比剪影帧(Impact Frame),随后回彩」 | 硬碰硬的重量感,配静默一拍最佳 |
-| 速度线/集中线 | 「背景拉出指向拳锋的集中线,挥击方向速度线擦过画幅」 | 力的方向可视化 |
-| Spacing(关键帧间距) | 「腾空下劈的头三帧间距递增,接触前一帧与接触帧几乎重合」 | 加速/顿点的帧级表达 |
-| 顿帧(hold) | 「命中后同位保持两帧再反弹」 | 打击的「钉住」感 |
-| 剪影分离 | 「缠斗重叠时以轮廓差与明度差区分归属,接触点保持清晰」 | 高速混战可读性保底 |
-| 打击特效形状语言 | 「硬碰撞迸直线锐裂、重压出弧形冲击环、能量命中悬浮慢落颗粒」 | 不同性质的力配不同形状,别全用爆炸云 |
+| on ones / on twos (一拍一/一拍二) | "on twos throughout, switching to on ones the instant the blades meet" | Doubled frame density at decisive moments = perceived acceleration |
+| Smear Frame (高速残影) | "the arm stretches into three fan-shaped afterimages (Smear Frames) mid-swing" | Animation-native speed expression, better than realistic motion blur |
+| Impact Frame (黑白冲击帧) | "at the instant the heavy punch lands, insert a 0.2 s pure black-and-white high-contrast silhouette frame (Impact Frame), then return to color" | Hard-contact weight; best paired with a beat of silence |
+| speed lines / focus lines (速度线/集中线) | "the background pulls focus lines pointing at the fist; speed lines rake the frame along the swing" | Direction of force made visible |
+| Spacing (关键帧间距) | "the first three frames of the airborne downward chop widen in spacing; the frame before contact nearly coincides with the contact frame" | Frame-level acceleration and accent |
+| hold (顿帧) | "hold the same position two frames after impact before the rebound" | The 'nailed-down' feel of a hit |
+| silhouette separation (剪影分离) | "when the two overlap in a clinch, separate ownership by outline and value contrast; keep the contact point legible" | Readability insurance for high-speed melees |
+| hit-effect shape language (打击特效形状语言) | "hard collisions split into sharp straight fractures; heavy pressure blooms arced shock rings; energy hits suspend slow-falling particles" | Different forces get different shapes — not everything is an explosion cloud |
 
-三段式动作结构(动画十二法则):**预备**(蓄势、重心后坐、衣摆反甩)→ **爆发**(smear + 速度线 + 冲击帧)→ **余势**(follow-through:肢体过冲回弹、衣发迟半拍才定)。缺预备的爆发像瞬移,缺余势的命中像没打到东西。
+Three-part action structure (the twelve principles' anticipation–action–follow-through):
+**anticipation** (wind-up, weight sitting back, cloth flicking the wrong way) → **action**
+(smear + speed lines + impact frame) → **follow-through** (limbs overshoot and rebound, hair and
+cloth settle half a beat late). Action without anticipation reads as teleporting; contact
+without follow-through reads as hitting nothing.
 
-**镜头纪律**(打斗专项,叠加在 Step 4 运镜体系上):
+**Camera discipline** (combat-specific, layered on Step 4's system):
 
-- **景别分工**:全景管空间与走位、中景管攻防交换、特写管情绪与接触细节。大规模招式(范围技、巨物、地形改变)必须至少一次全景交代影响范围。
-- **轴线纪律**:同一场交锋默认保持 180 度轴线一侧;越轴要给掩护——角色自身冲过镜头、镜头随一次大挥击转过轴线、或插一个中性方向机位(正对/正背)过渡。
-- **镜头加速度与角色加速度分离**:镜头先刹、角色还飞(迎面压迫感);镜头先走、角色还稳(拉开的抽离感)。同步时最平,错位时最有戏。
-- **高潮三板斧**(一场选一为主,不叠满):**升格回弹**——接触前刹那 0.3-0.5 秒升格环绕,随即骤然回实时速爆发;**急推穿点**——镜头顺攻击轨迹急推,穿过接触点贴上受方形变的面;**冲击帧静默**——黑白冲击帧 + 全声抽离一拍,回彩瞬间声音与碎片同时炸开。
-- **巨物与范围技的尺度锚**:巨大物体入画必须带人尺度参照(人立在足趾旁、兵器映出整排倒影),否则大而不重。
+- **Shot-size division of labor**: wide shots manage space and footwork, mediums manage
+  offense-defense exchanges, close-ups manage emotion and contact detail. Any large-scale
+  technique (area effect, giant object, terrain change) gets at least one wide shot to establish
+  its footprint.
+- **The 180° line**: by default stay on one side of the axis within a single exchange; cross it
+  only with cover — the character themselves crossing camera, the camera swinging across with
+  one big strike, or a neutral-direction insert (dead-front / dead-back) as a bridge.
+- **Separate camera acceleration from character acceleration**: camera brakes first while the
+  character still flies (incoming pressure); camera leaves first while the character holds
+  steady (pulling detachment). Synchronized is flat; offset is drama.
+- **Three climax moves** (pick one per fight, don't stack all): **ramp-and-snap** — a 0.3-0.5 s
+  slow-motion orbit in the instant before contact, snapping back to real speed on impact;
+  **push-through** — the camera rockets along the attack's trajectory, passes through the
+  contact point, and lands on the receiver's deforming face; **impact-frame silence** — B/W
+  impact frame with all sound pulled for one beat, then sound and debris erupt together as
+  color returns.
+- **Scale anchors for giants and area effects**: a huge object must enter frame with a human
+  scale reference (a person beside its toe, a weapon reflecting a whole row of figures) —
+  otherwise it is big but not heavy.
 
-**编排弧线**(打斗的叙事功能——用动作写人物与权力关系):
+**Fight arc** (combat's narrative function — writing character and power through action):
 
-- **打法即性格**:谨慎者先试探守中线、狂傲者开门户诱攻、练家子招招留后手,性格差要从攻防选择里读出来。
-- **标准弧线**(映射四幕):对峙(空间与力量关系建立)→ 试探(互摸底、节奏建立)→ 失衡(一方占优、代价显现)→ 逆转(**用代价换机会,逆转的资本要提前埋**——先前擦伤对手的某一处、先前留下的地形破坏)→ 决胜(最强一击 + 收束)。
-- **每招改变下一招的条件**:战损、距离变化、兵器脱手、地形破坏是下一招的前提。凭空翻盘是废戏。
-- **环境参与有方向**:破坏方向服从受力方向;破坏要改变后续攻防(碎裂地面让下盘变险、断柱封住退路);残局保留到结尾,不自动修复。
+- **Style is character**: the cautious one probes and guards center line first; the arrogant one
+  opens his guard to bait; the veteran leaves an out in every move. The personality gap must be
+  readable from the choices made in the exchange.
+- **Standard arc** (mapped onto the four acts): standoff (spatial and power relations
+  established) → probing (mutual reads, rhythm set) → imbalance (one side gains the upper hand,
+  costs appear) → reversal (**trading earned cost for an opening — the capital of the reversal
+  must be planted in advance**: a spot wounded earlier, terrain damage left behind) → decision
+  (strongest single strike + resolution).
+- **Every move changes the conditions of the next**: damage taken, distance changes, a dropped
+  weapon, broken ground are the preconditions of the next move. A reversal out of nowhere is a
+  dead scene.
+- **Environment participates with direction**: damage obeys the force's direction; damage must
+  change later play (shattered ground makes footwork treacherous, a snapped pillar seals the
+  retreat); the aftermath stays until the end — nothing auto-repairs.
 
-**声画错拍**(声音与画面的时间差是节奏暗器,与 Step 6 声画段配合):
+**Sound-picture offset** (the time gap between sound and picture is rhythm's hidden weapon;
+pairs with Step 6's sound segment):
 
-- **声先到**:重击入画前 2-3 帧先闻破空声(观众脖子先紧一下)。
-- **声迟到**:命中后半拍才响闷响——重量感;同步响是脆,脆适合轻快交锋、重击要拖。
-- **静默一拍**:全片最重的一击先抽掉所有声音 0.2-0.3 秒(只剩呼吸或耳鸣单频),回声与画面同时爆发。
-- **余声叙事**:远处结构受力的第二声(梁柱迟到的呻吟)比再补一刀更能说明破坏规模。
+- **Sound arrives early**: the whoosh of a heavy strike lands 2-3 frames before it enters frame
+  (the viewer's neck tightens first).
+- **Sound arrives late**: the thud lands half a beat after impact — weight; simultaneous sound
+  is "crisp", crisp suits light quick exchanges, heavy hits must lag.
+- **One beat of silence**: for the single heaviest hit of the film, pull all sound for 0.2-0.3 s
+  (only breathing or a single tinnitus tone), then the echo erupts together with the picture.
+- **Aftermath sound narrates**: the second sound of a distant structure taking load (a beam's
+  delayed groan) says more about the scale of destruction than another slash would.
 
-**决定性接触写「三幅」**:接触前一幅(预备与间距)、接触中最挤的一幅(形变与支撑)、失守后一幅(位移与余势)——三幅写透,中间过程模型自己会补。
+**Decisive contacts are written as "three frames"**: one frame before contact (anticipation and
+spacing), the tightest frame at contact (deformation and support), one frame after the break
+(displacement and follow-through) — write these three in full; the model fills in the between.
 
-### Step 6:四段结构输出与自检
+### Step 6: Four-segment output and self-check
 
-用代码块输出可直接提交的提示词,固定四模块:
+Output the submittable prompt in a code block, four fixed modules (English headers given first;
+the Chinese equivalents in 【】 work identically on the Chinese channel):
 
 ```text
-【核心画风与高清晰规格】
-时长、画幅、分辨率、媒介流派定义、清晰度声明(无雨无雾)、色盘反差规划、防漂移反向约束、无字幕无水印(及对白状态)。
+[Core art style & clarity specs]
+Duration, aspect ratio, resolution, medium-school definition, clarity declaration (no rain,
+no fog), palette-contrast plan, anti-drift negative constraint, no subtitles / no watermark
+(and dialogue state).
 
-【首帧构图、场景与角色锁定】
-首帧机位与画面细节 + 干爽气候与地标锚点描述 + 逐角色的纯视觉锁定(发型、五官、服饰、武器、色系)。
+[First-frame composition, scene & character lock]
+First-frame camera setup and frame detail + dry-climate and landmark-anchor description +
+per-character pure-visual lock (hair, face, costume, weapon, palette).
 
-【分时段多幕运镜与调度】
-0-11秒【幕名】:具体运镜 + 动作衔接 + 特效与冲击帧。
-11-22秒【幕名】:转场 + 精细特写(纯净背景)+ 攻防反转。
-22-35秒【幕名】:核心高潮运镜 + 慢镜变速或异空间色盘反转。
-35-45秒【幕名】:终极碰撞 + 收束为慢镜头大远景定格。
+[Timed multi-act camera & choreography]
+0-11s [act name]: concrete camera moves + action linkage + effects and impact frames.
+11-22s [act name]: transitions + fine close-ups (clean background) + offense-defense reversal.
+22-35s [act name]: core-climax camerawork + slow-motion tempo shift or palette-inverted
+pocket dimension.
+35-45s [act name]: final collision + resolution into a slow wide establishing freeze.
 
-【音效与配乐卡点设计】
-按时间线列出关键原生拟音、慢镜头静音抽离节点、配乐乐器与收尾余韵;无对白纯打斗明确注明;需台词时单独标注声线特征与极简短句。
+[SFX & music sync design]
+Timeline of key diegetic foley, slow-motion silence-drop nodes, score instrumentation and
+closing resonance; state explicitly if no-dialogue pure combat; for spoken lines, note voice
+character and ultra-short phrasing separately.
 ```
 
-eco 多图参考模式下,【首帧构图、场景与角色锁定】段改写为参考图绑定声明:「@图1=主角(造型描述)…@图2=对手…@图3=场景」——绑定关系放段首,视觉锁定描述照旧。
+In eco multi-reference mode, rewrite the second segment as a reference binding declaration:
+"@Image1 = hero (visual description) … @Image2 = rival … @Image3 = scene" — bindings first,
+visual lock descriptions unchanged.
 
-**填写示例**(原创忍者对决,30 秒三幕压缩,全篇零专有名词;此为纯文生版本,eco 参考模式把角色/场景锁定改为 @图 绑定):
+**Worked example** (original ninja duel, 30 s three-act compression, zero proper nouns
+throughout; shown in English — the Chinese version uses the 【】 headers verbatim):
 
 ```text
-【核心画风与高清晰规格】
-30秒,16:9横屏,1080P,顶尖剧场版纯2D高帧率东方忍者动作动画风格。全程极度通透锐利:万里无云的晴朗明月夜,无雨、无雾、无杂乱水汽;刀锋般锋利的深色手绘勾线、纯正赛璐璐平涂光影、丝滑连贯的高速体术残影。色彩对比醒目:深蓝月夜晴空、银白冷月、暖黄街灯、刺目金黄闪光轨迹、璀璨苍蓝旋转风球。严格锁定纯2D手绘赛璐璐质感,禁止转为3D建模或写实CG。无对白、无字幕、无水印。
+[Core art style & clarity specs]
+30 seconds, 16:9 widescreen, 1080P, top-tier theatrical pure-2D high-framerate Eastern ninja
+action animation. Crisp and translucent throughout: a cloudless clear moonlit night, no rain,
+no fog, no stray water vapor; razor-sharp dark hand-drawn line work, pure cel-shaded light and
+shadow, silky continuous high-speed afterimages on body techniques. Bold color contrast: deep
+blue moonlit sky, silver-white moon, warm yellow street lanterns, searing gold flash trails,
+brilliant cyan spinning wind sphere. Strictly locked to pure 2D hand-drawn cel texture; no 3D
+modeling or photoreal CG. No dialogue, no subtitles, no watermark.
 
-【首帧构图、场景与角色锁定】
-首帧:低角度仰拍,金发忍者独自立于和式深色瓦片屋顶最高处,背对澄澈圆月,衣摆猎猎。
-场景:晴朗明月夜下的古老东方忍者村落——前景高低错落的传统深色瓦顶与木质阁楼、纵横交错的黑色电线杆与架空电线,下方是点缀暖黄木灯笼的宽阔青石板街道;远处山崖上并排雕刻四张巨型人物石像。
-角色1(主角):身形修长矫健的青年男性,亮金色碎短发,双眸蔚蓝,额戴带横向划痕的深色金属护额;深蓝紧身劲装外披纯白高领长风衣,衣摆绣炽烈鲜红火焰纹,手持柄缠白色符文纸条的三叉锋刃金属苦无。
-角色2(对手,第4秒破框突袭):高大诡秘,兜帽连体纯黑宽松长袍,脸戴布满暗纹的亮橙色单孔面具,右眼孔洞内闪烁猩红光芒,双腕拖拽两条沉重漆黑粗长铁链。
+[First-frame composition, scene & character lock]
+First frame: low-angle worm's-eye view, a blond ninja standing alone at the highest point of a
+dark traditional tiled roof, backed by the clear full moon, coat hem whipping.
+Scene: an ancient Eastern ninja village on a clear moonlit night — foreground of staggered dark
+tiled roofs and wooden turrets, crisscrossing black utility poles and overhead wires, below a
+wide flagstone street dotted with warm wooden lanterns; four giant carved faces sit side by
+side on the distant cliff.
+Character 1 (hero): a lean athletic young man, bright gold short choppy hair, blue eyes,
+wearing a dark metal headband with a horizontal scratch across the plate; dark blue fitted
+shinobi suit under a pure-white high-collar long coat with fierce crimson flame embroidery on
+the hem, holding a triple-edged sharp metal kunai with white talisman paper cords wound around
+the grip.
+Character 2 (rival, breaks into frame at 4s): tall and sinister, a hooded loose full-black
+robe, an orange single-hole mask covered in dark patterns, a crimson light flickering inside
+the right eye hole, dragging two heavy pitch-black long iron chains from both wrists.
 
-【30秒三幕运镜与调度】
-0-4秒【单人亮相·突袭入战】:承接首帧,镜头贴瓦低角度疾速跟拍主角沿屋脊疾驰;第4秒一道苍蓝雷光破框劈入,橙面黑袍对手携双铁链自画外砸落瓦面,碎瓦凌空翻飞,零帧进入互攻。
-4-16秒【铁链与瞬移的攻防博弈】:荷兰角倾斜跟拍对手双臂猛甩铁链如黑蟒横扫屋顶;每当链锋将及衣角,主角便伴随一道刺目金黄闪电残影原地消失,极速甩镜硬切至电线杆顶端或半空苦无旁,一秒内三次机位闪现;其间插入面具右眼孔洞的极限广角鱼眼特写——猩红瞳孔陡然旋转,背景切为纯净深蓝夜空。
-16-30秒【苍蓝风球·慢镜定格】:两人沿青石主街全速对冲,主角掌心高速汇聚内含青白旋转气流的璀璨苍蓝风球;镜头骤切为苦无绑定第一视角极速推进;接触前刹那进入3秒子弹时间——电影级升格环绕两人平移,慢动作中风球光尘与符文纸条颤动清晰可见;时间骤然回弹,风压沿街道四面荡开,对手被推得倒滑数米后单膝稳住身形;收束为高空航拍拉升大远景:主角立于瓦顶反手收起苦无,身后山崖石像与皎洁明月静静矗立,衣摆随风,定格收尾。
+[30s three-act camera & choreography]
+0-4s [Solo reveal · ambush entry]: continuing the first frame, the camera tracks low along the
+tiles as the hero sprints the roof ridge; at 4s a cyan lightning bolt tears into frame and the
+orange-masked robed rival crashes down onto the tiles trailing twin chains, roof tiles
+exploding into the air, cutting to mutual strikes on frame zero.
+4-16s [Chain versus teleport exchange]: Dutch-angle tracking as the rival whips both chains
+like black serpents sweeping the roofline; each time a chain tip nears the hero's coat, he
+vanishes in a searing gold lightning afterimage — hard whip-cuts to the utility-pole tops or
+midair beside the kunai, three camera positions flashing within one second; intercut an
+extreme wide fisheye close-up of the mask's right eye hole — the crimson iris suddenly
+rotating, background switched to pure deep-blue night sky.
+16-30s [Cyan wind sphere · slow-motion freeze]: the two sprint head-on down the flagstone
+street, the hero's palm gathering a brilliant cyan wind sphere with white-blue spinning
+airflow inside; the camera hard-cuts to kunai-locked POV rocketing forward; the instant before
+contact enters 3 seconds of bullet time — a cinematic slow orbit tracking past both fighters,
+wind-sphere light dust and talisman cords trembling visibly in slow motion; time snaps back,
+wind pressure rolls outward down the street on all four sides, the rival skidding backward
+several meters before steadying on one knee; resolve into a rising aerial wide: the hero stands
+on the roof ridge reverse-sheathing his kunai, the cliff faces and the bright moon standing
+silent behind him, coat hem in the wind, freeze-frame ending.
 
-【音效与配乐卡点设计】
-瓦片清脆疾跑踏步声、粗重金属铁链破空与哗啦拖曳声、每次金黄瞬移时尖锐的"刷——叮!"高频音效、风球汇聚的高速气流尖啸;进入慢镜头瞬间所有喧嚣骤然抽离为低沉心跳与极缓风声,回弹刹那爆发低频风压巨响;配乐为疾速三味线、紧迫太鼓与燃系电吉他,在每次闪现快切与变速节点精准卡点,结尾归于月夜微风与静谧笛声。
+[SFX & music sync design]
+Crisp sprinting footsteps on tiles, heavy iron chains whistling and clattering through air and
+across tiles, a piercing "shing—ding!" high-frequency sting on every gold teleport, the
+high-speed air screech of the wind sphere gathering; the instant slow motion begins, all noise
+drops away to a low heartbeat and slow wind, then a low-frequency wind-pressure boom on the
+snap-back; score of racing shamisen, urgent taiko and burning electric guitar, hitting every
+flash-cut and tempo-shift node, closing on night breeze and a quiet flute.
 ```
 
-动漫打斗段写法示例(单幕演示「三幅 + 受方三态 + 术语 + 声画错拍」组合,原创场景):
+Combat-segment writing demo (one act showing the "three frames + receiver three states +
+terminology + sound offset" combination; original scene):
 
-> 14-20秒【贴身压制·受方三态】:中景·侧面 30°·急速横移跟拍,跟随僧人杖身。刺客右匕突刺咽喉,僧人斜杖格挡——接触瞬间插入 0.2 秒黑白冲击帧(Impact Frame),回彩时格挡臂肌肉挤压绷紧、僧足碾进竹屑未退(顶住);刺客拧腕加力三连刺,速度线沿刺击方向擦过画幅,僧人膝弯一寸寸压低、鞋跟撬起半片竹壳(极限);第四刺挟全身重量压到,僧人松杖借势侧滚,杖杆被钉进竹身震颤,僧人就地抄起一把竹屑扬向刺客面门(失守→反制)。命中格挡的闷响比画面迟半拍落下,竹壳碎裂声叠在第二刺上。
+> 14-20s [Close-pressure · receiver three states]: medium shot · 30° from the side · fast
+> lateral tracking following the monk's staff. The assassin's right dagger thrusts at the
+> throat; the monk crosses his staff to parry — at contact, insert a 0.2 s black-and-white
+> impact frame (Impact Frame); on the return to color the blocking arm's muscles compress
+> taut and the monk's feet grind into the bamboo litter without retreating (Brace); the
+> assassin twists his wrist into a three-strike combo, speed lines raking the frame along each
+> thrust, the monk's knee bending lower inch by inch, heel prying up half a bamboo shell
+> (Strain); the fourth thrust lands with full body weight, the monk releases the staff and
+> rolls with the force, the staff pinning into the bamboo trunk and trembling, and the monk
+> scoops a handful of bamboo litter to fling at the assassin's face (Break → counter). The
+> muffled thud of the blocked strike lands half a beat behind the picture; the bamboo shell
+> crack lands stacked on the second thrust.
 
-**输出前逐项自检**:
+**Pre-delivery self-check**:
 
-- 人物身份与数量、关键道具、场景、事件因果、结局与用户意图一致;用户写明的主体、景别、风格、颜色未被覆盖。
-- 零专有名词(作品名、角色名、组织名、招式名、原作地名,含否定形式);无「城市/校园/地铁/高楼 + 爆/炸/轰/击」共现组合。
-- 参考策略与模型能力匹配:eco 多图分绑、preview 同比例合帧、纯文生有开场钩子;单人亮相或双人对峙开局成立。
-- 气候默认干爽并写死「无雨、无雾、无水汽遮挡」;场景带地标锚点且与角色世界观匹配。
-- 画风段含硬锁定与反向约束;声明无字幕无水印及对白状态。
-- 幕次按时长比例拆分且推进明确;至少嵌入运镜交替、残影或冲击帧、慢镜变速节点、声画卡点中的适用技法;精细特写配纯净背景。
-- 导演三问有答案;详略服从「三类写死 + 过程放权」。
-- 动画类打斗:决定胜负接触按「三幅」写透;受方三态完整、伤损滚动延续;作画术语中英并写;逆转消费了前文挣来的资本,无凭空翻盘。
-- 音效与配乐段齐备,写明对白状态。
+- Characters and their number, key props, setting, causal chain, and outcome match the user's
+  intent; subjects, shot sizes, styles, and colors the user stated were not overridden.
+- Zero proper nouns (series, character, organization, technique, canon place names — including
+  negated mentions); no "city/campus/subway/high-rise + explode/blast/bombard/strike"
+  co-occurrence.
+- Reference strategy matches the model's capability: eco split binding, preview same-ratio
+  composite, pure-t2v opening hook; solo-reveal or standoff opening holds.
+- Dry climate by default, locked as "no rain, no fog, no water-vapor haze"; scene carries a
+  landmark anchor matching the characters' world.
+- Style segment carries the hard lock and negative constraint; declares no subtitles, no
+  watermark, and the dialogue state.
+- Acts split proportionally to duration with clear progression; at least the applicable subset
+  of {alternating camera moves, smears or impact frames, a slow-motion tempo-shift node,
+  sound-picture sync}; fine close-ups get clean backgrounds.
+- The director's three questions have answers; detail allocation obeys "three written-out shot
+  types + delegate the process".
+- Animated fights: decisive contacts written as three frames; receiver three states complete
+  and rolling damage persists; sakuga terms bilingual; the reversal spends capital earned
+  earlier — no comeback from nothing.
+- The SFX & music segment is complete and states the dialogue status.
 
-## 生成路径(oxwai 命令)
+## Generation path (oxwai commands)
 
-**流程:解析模型 → estimate → 先 480p 样片 → 用户确认底子稳 → 1080p 成片。** 长视频成本高,除非用户明说「直接出成片」或「别问」,第一次提交默认 480p 样片并把 480p/1080p 两档预估价一起报出;样片重点验三件事——开场切入动态有无跳帧、中段慢镜变速节奏对不对、画风全程有没有漂移成 3D。
+**Flow: resolve model → estimate → 480p draft first → user confirms the bones → 1080p final.**
+Long videos are expensive: unless the user says "go straight to final" or "don't ask", the
+first submission defaults to a 480p draft with both 480p/1080p estimates shown together; on the
+draft, verify three things — no janky frames entering motion at the open, the mid-film
+slow-motion tempo feels right, and the style never drifts to 3D.
 
 ```bash
-# 1. 解析模型 + 核对契约(不要凭记忆写 id)
+# 1. Resolve the model + verify the contract (never write ids from memory)
 node scripts/oxwai.mjs models | grep -i kling
 
-# 2. 预估(eco 动态计价,展示时标注「预估」)
+# 2. Estimate (eco pricing is dynamic — label every figure an estimate)
 node scripts/oxwai.mjs estimate -m kling-4.5-eco -p resolution=480p -p duration=45
 node scripts/oxwai.mjs estimate -m kling-4.5-eco -p resolution=1080p -p duration=45
 
-# 3a. eco 纯文生(编译好的四段提示词整段传入)
+# 3a. Eco pure text-to-video (pass the compiled four-segment prompt whole)
 node scripts/oxwai.mjs task -m kling-4.5-eco \
   -p prompt="$(cat prompt.txt)" -p mode=t2v \
   -p resolution=480p -p duration=45 -p aspect_ratio=16:9 --dry-run
-# 去掉 --dry-run 正式提交;提示词含双引号时改用 --params-json 传,避免 shell 展开破坏引号
+# Drop --dry-run to submit for real; if the prompt contains double quotes, pass it via
+# --params-json instead so shell expansion cannot break the quoting
 
-# 3b. eco 多图全能参考(角色/场景分图分绑;本地图先转 base64 data URL)
+# 3b. Eco multi-image all-round reference (bind characters/scene as separate images;
+#     convert local files to base64 data URLs first)
 node scripts/oxwai.mjs task -m kling-4.5-eco \
-  --params-json '{"mode":"reference","reference_image_urls":["https://.../hero.png","https://.../rival.png","https://.../village.png"],"prompt":"@图1=主角…@图2=对手…@图3=场景…(四段结构)","resolution":"480p","duration":45}' --dry-run
+  --params-json '{"mode":"reference","reference_image_urls":["https://.../hero.png","https://.../rival.png","https://.../village.png"],"prompt":"@Image1=hero ... @Image2=rival ... @Image3=scene ... (four segments)","resolution":"480p","duration":45}' --dry-run
 
-# 3c. preview 单首帧 i2v(画幅跟随首帧,不传 aspect_ratio)
+# 3c. Preview single-first-frame i2v (aspect ratio follows the frame; do not pass aspect_ratio)
 node scripts/oxwai.mjs task -m kling-v4.5-preview \
   -p first_frame_url=https://.../frame.jpg -p mode=i2v \
   -p prompt="..." -p resolution=480p -p duration=45 --dry-run
 ```
 
-注意事项:
+Notes:
 
-- `--dry-run` 先行:校验参数契约、模式与命令形态(`task` 而非 `gen`),不产生计费调用。
-- 本地参考图:读文件 → base64 → data URL 传入(尺寸合理;eco 参考图最多 6 张)。
-- 视频生成为异步任务,分钟级;`task` 自动轮询下载,超时会打印 `poll --task-id` 续接命令,任务不丢、不重复计费。
-- 提示词长度:目录未标注上限;若出现 opaque 400,先实质压缩提示词(四段结构内精简幕内细节),不要反复烧钱试探精确上限。
+- Always `--dry-run` first: it validates the params contract, mode, and command form (`task`,
+  not `gen`) with no billable call.
+- **Optional spend cap**: eco submissions accept `--max-credits <n>` (task route only) —
+  channels priced above the cap are excluded, so the run either stays inside the budget or
+  fails at submit instead of billing more than accepted. Pre-check it with
+  `estimate -m kling-4.5-eco -p ... --max-credits <n>`; if the estimate errors, the cap is too
+  low for those params.
+- Local reference images: read the file → base64 → pass as a data URL (keep the size sane; eco
+  takes at most 6 reference images).
+- Video generation is an async task measured in minutes; `task` polls and downloads
+  automatically, and prints a `poll --task-id` resume command on timeout — the task is not lost
+  and is never billed twice.
+- Prompt length: the catalog states no cap; on an opaque 400, materially compress the prompt
+  (trim in-act detail inside the four segments) rather than burning money probing the exact limit.
 
-## 测试与拒审排查
+## Testing and rejection triage
 
-- **低成本测试路径**:先 480p 跑 1-2 版样片验核心节点,确认底子稳了再切 1080p 出成片。
-- **连续拒审三步定位**(用户遇拒审求助时给出):
-  1. **先查参考图/首帧图**:文字已彻底脱敏仍秒拒 → 清空参考图用纯文生测一次;纯文生能过说明参考图本身撞脸原著画风触发图像机审,微调参考图构图或服饰细节即可。
-  2. **跑极简探针**:80-100 字纯原创无敏词短提示词测一次,确认通道正常。
-  3. **排查共现词或切英文**:长提示词里藏了「城市/轨道交通 + 爆/炸/轰/击」类组合会整段打回——二分法删半段快速定位踩雷幕次,或把脱敏后的分镜译成地道英文测试(英文通道对动作类词汇容忍度更宽松)。
+- **Low-cost test path**: run 1-2 drafts at 480p to validate the core beats; once the bones are
+  confirmed, switch to 1080p for the final.
+- **Three-step triage on repeated rejection** (when the user asks for help with refusals):
+  1. **Check the reference/first-frame image first**: if fully de-sensitized text is still
+     rejected instantly → clear the reference images and test pure text-to-video once; if that
+     passes, the reference image itself resembles the original's art style and tripped the
+     image-side review — tweak the reference's composition or costume details.
+  2. **Run a minimal probe**: an 80-100 word (or ~60-word English) fully original, innocuous
+     short prompt to confirm the channel works.
+  3. **Hunt co-occurrence or switch languages**: a long prompt hiding "city / rail transit +
+     explode / blast / bombard / strike" combinations gets the whole segment rejected — binary
+     search by deleting half the prompt to locate the offending act, or translate the
+     de-sensitized storyboard into the other language (the Chinese and English channels differ
+     in tolerance; the English channel is generally looser with action vocabulary).
