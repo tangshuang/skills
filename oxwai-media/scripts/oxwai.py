@@ -5,7 +5,9 @@ Feature-equivalent sibling of oxwai.mjs — same commands, flags, output
 format and exit codes. Use whichever runtime the machine has.
 
   models [--json]                     list models from the public catalog
-  estimate -m <model> [-p k=v]...     estimate the credits cost from catalog pricing
+  estimate -m <model>[,<model>...]    estimate the credits cost of the planned
+                                      submission (server-side, pre-hold caliber;
+                                      local approximation without an API key)
   gen -m <model> [-p k=v]...          synchronous generation, auto-download
   task -m <model> [-p k=v]...         async task: submit + poll + download
   poll --task-id <id>                 resume polling an existing task
@@ -434,13 +436,6 @@ def fmt_credits(value):
     return str(round(value, 3 if abs(value) < 1 else 2))
 
 
-def _num(value):
-    """int when the value is integral, so JSON prints 945 instead of 945.0."""
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    return value
-
-
 def format_estimate(est):
     if est['min'] is None:
         per_second = est.get('per_second')
@@ -595,48 +590,128 @@ def redact_params(params):
     return redacted
 
 
-def print_dry_run(command, entry, params):
+def print_dry_run(command, entry, params, max_credits=None):
     merged = params_with_defaults(entry, params)
     duration = merged.get('duration') if isinstance(merged.get('duration'), (int, float)) else None
     est = estimate_cost(entry, merged, duration)
     log(f'[dry-run] no billable API call was made; model={entry["id"]} taskBased={entry.get("taskBased")}')
     log(f'[dry-run] estimated cost: {format_estimate(est)}')
-    log(json.dumps({'command': command, 'model': entry['id'], 'params': redact_params(params)},
-                   ensure_ascii=False, indent=2))
+    if max_credits is not None:
+        log(f'[dry-run] max_credits={max_credits} (eco cost ceiling — channels above it are excluded)')
+    payload = {'command': command, 'model': entry['id'], 'params': redact_params(params)}
+    if max_credits is not None:
+        payload['max_credits'] = max_credits
+    log(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def max_credits_value(raw):
+    """Parse --max-credits into a positive integer; die on bad values."""
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        raise CliError(f'--max-credits must be a positive integer (got "{raw}")', exit_code=2)
+    return value
+
+
+def print_estimate_entry(item):
+    """Render one estimate entry (server shape, or the local fallback's same shape)."""
+    if not isinstance(item, dict):
+        return
+    if item.get('error'):
+        log(f'[estimate] model={item.get("model")} → ERROR: {item["error"]}')
+        return
+    task_based = ' taskBased=true' if item.get('task_based') is True else ''
+    cost = f'{fmt_credits(item.get("estimated_cost"))} credits'
+    chain = item.get('chain')
+    if isinstance(chain, list) and chain:
+        cost += (f' — max {fmt_credits(item.get("max_cost"))} across {len(chain)} channels'
+                 ' (cheapest picked at runtime, billed by the channel actually executed)')
+    else:
+        max_cost = item.get('max_cost')
+        if isinstance(max_cost, (int, float)) and max_cost != item.get('estimated_cost'):
+            cost += f' — max {fmt_credits(max_cost)}'
+    log(f'[estimate] model={item.get("model")}{task_based} est={cost}')
+    follows = item.get('duration_follows') or {}
+    in_d, out_d = follows.get('inputDuration'), follows.get('outputDuration')
+    if (isinstance(out_d, (int, float)) and out_d > 0) or (isinstance(in_d, (int, float)) and in_d > 0):
+        log(f'  duration follows source: ~{in_d}s input → ~{out_d}s output (probed)')
+    if item.get('note'):
+        log(f'  note: {item["note"]}')
+
+
+def local_estimate_entry(entry, params):
+    """Local approximation entry (same shape as the server estimate entry) for key-less use."""
+    merged, _rows = price_relevant_params(entry, params)
+    duration = merged.get('duration') if isinstance(merged.get('duration'), (int, float)) else None
+    est = estimate_cost(entry, merged, duration)
+    return {
+        'model': entry['id'],
+        'task_based': entry.get('taskBased') is True,
+        'estimated_cost': est['min'],
+        'max_cost': est['max'],
+        'pricing': est['pricing'],
+        'note': ('local approximation from catalog pricing (no API key configured); '
+                 'set OXWAI_MEDIA_API_KEY for the server-side estimate (pre-hold caliber)'),
+        'disclaimer': 'estimate only — final billing settles when the generation completes',
+    }
+
+
+def local_estimate_entries(models, params):
+    """Key-less fallback: one catalog fetch, one local entry per model (errors as {model, error})."""
+    items = unwrap_envelope(fetch_catalog(None))
+    if isinstance(items, list):
+        entries = items
+    else:
+        entries = next((items[key] for key in ('models', 'media', 'llm', 'chat')
+                        if isinstance(items, dict) and isinstance(items.get(key), list)), [])
+    out = []
+    for model in models:
+        entry = next((item for item in entries
+                      if isinstance(item, dict) and item.get('id') == model), None)
+        if entry is None:
+            out.append({'model': model,
+                        'error': f'unknown model "{model}" — run `models` and use an exact id'})
+            continue
+        out.append(local_estimate_entry(entry, params))
+    return out
 
 
 def cmd_estimate(args):
     key = os.environ.get('OXWAI_MEDIA_API_KEY', '').strip() or None
+    models = [s.strip() for s in str(args.model or '').split(',') if s.strip()]
+    if not models:
+        raise CliError('estimate requires -m <model> (comma-separated for multiple)', exit_code=2)
     params = build_params(args.p, args.params_json)
-    entry = get_model_entry(args.model, key)
-    merged, rows = price_relevant_params(entry, params)
-    duration = merged.get('duration') if isinstance(merged.get('duration'), (int, float)) else None
-    est = estimate_cost(entry, merged, duration)
+    max_credits = max_credits_value(args.max_credits)
+    if key:
+        # Server-side estimate (POST /api/v1/models?action=estimate): pre-hold caliber —
+        # eco channel chain, task usage uplift, source-video duration probing. Free read,
+        # nothing charged. One failed model comes back as {model, error}, the rest succeed.
+        body = {'params': params}
+        if max_credits is not None:
+            body['max_credits'] = max_credits
+        result = request(f'/api/v1/models?type=media&action=estimate&model={",".join(models)}',
+                         method='POST', body=body, auth=key, timeout=120)
+        entries = result if isinstance(result, list) else [result]
+    else:
+        sys.stderr.write('note: no API key configured — local approximation from catalog pricing;\n')
+        sys.stderr.write('      set OXWAI_MEDIA_API_KEY for the server-side estimate (pre-hold caliber)\n')
+        entries = local_estimate_entries(models, params)
     if args.json:
-        log(json.dumps({
-            'model': entry['id'],
-            'pricing': est['pricing'],
-            'estimate': {'min': _num(est['min']), 'max': _num(est['max']), 'unit': 'credits'},
-            'perSecond': est.get('per_second'),
-            'channels': est.get('channels'),
-            'assumed': merged,
-            'note': est.get('note'),
-            'disclaimer': 'estimate only — final billing settles when the generation completes',
-        }, ensure_ascii=False, indent=2))
+        log(json.dumps(entries, ensure_ascii=False, indent=2))
         return
-    extra = f' ({est["channels"]} channels, cheapest picked at runtime)' \
-        if est['pricing'] == 'eco-chain' and est.get('channels') else ''
-    log(f'[estimate] model={entry["id"]} pricing={est["pricing"]}{extra}')
-    if rows:
-        log(f'  assumed: {", ".join(rows)}')
-    per_second = est.get('per_second')
-    if per_second and est['min'] is not None and duration is not None:
-        rate = (f'{fmt_credits(per_second["min"])} credits/s'
-                if per_second['min'] == per_second['max']
-                else f'{fmt_credits(per_second["min"])}-{fmt_credits(per_second["max"])} credits/s')
-        log(f'  rate: {rate} x {duration}s')
-    log('  est. ' + format_estimate(est)
-        + ' — ESTIMATE ONLY; final billing settles when the generation completes')
+    for item in entries:
+        print_estimate_entry(item)
+    log('')
+    if key:
+        log('(all figures are server estimates in the pre-hold caliber — nothing charged by estimate; '
+            'task-based models pre-hold estimated_cost on submit and settle at terminal state)')
+    else:
+        log('(local approximation — set the API key for the server-side estimate)')
 
 
 def cmd_models(args):
@@ -738,13 +813,17 @@ def poll_until_terminal(task_id, auth, args, out_dir, model_tag):
 def cmd_task(args):
     auth = (os.environ.get('OXWAI_MEDIA_API_KEY', '').strip() or None) if args.dry_run else require_api_key()
     params = build_params(args.p, args.params_json)
+    max_credits = max_credits_value(args.max_credits)
     entry = preflight('task', args.model, params, auth, args.max_prompt_chars)
     if args.dry_run:
-        print_dry_run('task', entry, params)
+        print_dry_run('task', entry, params, max_credits)
         return
-    log(f'> submitting task model={args.model} ...')
-    result = request('/api/v1/tasks', method='POST', body={'model': args.model, 'params': params},
-                     auth=auth, timeout=120)
+    ceiling = f' max_credits={max_credits}' if max_credits is not None else ''
+    log(f'> submitting task model={args.model}{ceiling} ...')
+    body = {'model': args.model, 'params': params}
+    if max_credits is not None:
+        body['max_credits'] = max_credits
+    result = request('/api/v1/tasks', method='POST', body=body, auth=auth, timeout=120)
     task_id = result.get('task_id')
     if not task_id:
         raise CliError(f'[api] task submit returned no task_id: {json.dumps(result)[:300]}')
@@ -769,12 +848,16 @@ def build_parser():
     p_models = sub.add_parser('models', help='list models from the public catalog')
     p_models.add_argument('--json', action='store_true', help='print the full catalog JSON')
 
-    p_est = sub.add_parser('estimate', help='estimate the credits cost of one call from catalog pricing')
-    p_est.add_argument('-m', '--model', required=True)
+    p_est = sub.add_parser('estimate', help='estimate the credits cost of the planned submission '
+                                            '(server-side, pre-hold caliber; local approximation without a key)')
+    p_est.add_argument('-m', '--model', required=True,
+                       help='model id, comma-separated for multiple (one entry per model in the output)')
     p_est.add_argument('-p', dest='p', action='append', metavar='key=value',
                        help='engine param, repeatable; omitted params use the model default')
     p_est.add_argument('--params-json', default=None)
-    p_est.add_argument('--json', action='store_true', help='print the structured estimate JSON')
+    p_est.add_argument('--max-credits', default=None, type=int,
+                       help='eco cost ceiling pre-check (channels above it are excluded)')
+    p_est.add_argument('--json', action='store_true', help='print the estimate entries as JSON')
 
     p_gen = sub.add_parser('gen', help='synchronous generation')
     p_gen.add_argument('-m', '--model', required=True)
@@ -797,6 +880,9 @@ def build_parser():
                         help='validate against the catalog without submitting')
     p_task.add_argument('--max-prompt-chars', type=int,
                         help='client-enforced prompt limit when the catalog lacks a real maximum')
+    p_task.add_argument('--max-credits', type=int,
+                        help='eco cost ceiling in credits (positive integer): channels priced above '
+                             'it are excluded from execution and fallback; non-eco models ignore it')
     p_task.add_argument('--interval', type=int, default=DEFAULT_POLL_INTERVAL)
     p_task.add_argument('--timeout', type=int, default=DEFAULT_TASK_TIMEOUT)
 

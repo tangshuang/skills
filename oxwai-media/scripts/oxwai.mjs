@@ -36,12 +36,17 @@ const USAGE = `Usage:
       marker for -eco models, and the cost range); --json prints the full
       catalog (params contract / modes / limits / cost per model).
 
-  node oxwai.mjs estimate -m <model> [-p key=value]... [--params-json <json>] [--json]
-      Estimate the credits cost of one call from catalog pricing. No billable
-      call, no API key needed (public catalog). Params you omit fall back to
-      the model's defaults (resolution, duration, ...). Eco (-eco) models are
-      dynamically priced across a channel chain — the result is a range and
-      always an estimate; the settled cost prints after generation.
+  node oxwai.mjs estimate -m <model>[,<model>...] [-p key=value]... [--params-json <json>]
+                          [--max-credits <n>] [--json]
+      Estimate the credits cost of the planned submission — the same caliber
+      the server pre-holds on submit (eco channel chain, task usage uplift,
+      source-video duration probing). Free read: no billable call, nothing
+      charged. Multiple models in one call via commas — the output array is
+      aligned with the -m order (a failed model comes back as {model, error},
+      the rest still succeed). With the API key set this hits the server
+      estimate API; without a key it falls back to a local approximation from
+      catalog pricing and says so. --max-credits pre-checks the eco cost
+      ceiling (channels above it are excluded, same as submission).
 
   node oxwai.mjs gen -m <model> [-p key=value]... [--params-json <json>] [-o <dir>]
       Synchronous generation (image / TTS / music / sound / tools).
@@ -53,9 +58,13 @@ const USAGE = `Usage:
 
   node oxwai.mjs task -m <model> [-p key=value]... [--params-json <json>]
                       [-o <dir>] [--no-wait] [--interval <sec>] [--timeout <sec>]
+                      [--max-credits <n>]
       Async generation (video / digital human). Submits the task, then polls
       every --interval seconds until terminal state, then downloads outputs.
       --no-wait: submit only, print the task id and a resume command.
+      --max-credits <n>: eco cost ceiling in credits (positive integer) —
+      channels priced above it are excluded from execution and fallback, and
+      the pre-hold stays within the ceiling. Non-eco models ignore it.
 
   node oxwai.mjs poll --task-id <id> [-o <dir>] [--interval <sec>] [--timeout <sec>]
       Resume polling an existing task and download outputs on success.
@@ -71,6 +80,8 @@ Options:
   -o, --out <dir>    Output directory (default ${DEFAULT_OUT_DIR}, created if missing).
   --json             models: print full catalog JSON.
   --dry-run          gen/task: validate and print the request; do not submit.
+  --max-credits <n>  estimate: pre-check the eco cost ceiling. task: submit
+                     with the ceiling (eco models only, positive integer).
   --max-prompt-chars <n>  gen/task: reject prompts above this client-enforced
                      limit. Use only when service guidance or a verified issue
                      provides a value the catalog does not expose.
@@ -116,7 +127,7 @@ function parseArgv(argv) {
     const VALUE_FLAGS = new Map([
         ['p', true], ['m', true], ['o', true], ['out', true],
         ['params-json', true], ['task-id', true], ['interval', true], ['timeout', true],
-        ['max-prompt-chars', true],
+        ['max-prompt-chars', true], ['max-credits', true],
     ]);
     for (let i = 0; i < rest.length; i += 1) {
         const token = rest[i];
@@ -484,7 +495,7 @@ async function preflight(command, model, params, auth, { maxPromptChars } = {}) 
     return entry;
 }
 
-function printDryRun(command, entry, params) {
+function printDryRun(command, entry, params, maxCredits) {
     const safeParams = Object.fromEntries(Object.entries(params).map(([key, value]) => [
         key,
         typeof value === 'string' && value.startsWith('data:') && value.length > 120
@@ -496,7 +507,15 @@ function printDryRun(command, entry, params) {
     const est = estimateCost(entry, merged, Number.isFinite(duration) ? duration : null);
     log(`[dry-run] no billable API call was made; model=${entry.id} taskBased=${entry.taskBased}`);
     log(`[dry-run] estimated cost: ${formatEstimate(est)}`);
-    log(JSON.stringify({ command, model: entry.id, params: safeParams }, null, 2));
+    if (maxCredits !== undefined) {
+        log(`[dry-run] max_credits=${maxCredits} (eco cost ceiling — channels above it are excluded)`);
+    }
+    log(JSON.stringify({
+        command,
+        model: entry.id,
+        params: safeParams,
+        ...(maxCredits !== undefined ? { max_credits: maxCredits } : {}),
+    }, null, 2));
 }
 
 function promptLimitOption(flags) {
@@ -715,40 +734,108 @@ function priceRelevantParams(entry, given) {
     return { merged, rows };
 }
 
-async function cmdEstimate(flags) {
-    const apiKey = (process.env.OXWAI_MEDIA_API_KEY || '').trim() || null;
-    const model = flags.get('m')?.[0];
-    if (!model) die(2, 'estimate requires -m <model> (run `models` to list ids)');
-    const params = buildParams(flags);
-    const entry = await getModelEntry(model, apiKey);
-    const { merged, rows } = priceRelevantParams(entry, params);
-    const duration = Number(merged.duration);
-    const est = estimateCost(entry, merged, Number.isFinite(duration) ? duration : null);
-    if (flags.has('json')) {
-        log(JSON.stringify({
-            model: entry.id,
-            pricing: est.pricing,
-            estimate: { min: est.min, max: est.max, unit: 'credits' },
-            perSecond: est.perSecond || null,
-            channels: est.channels,
-            assumed: merged,
-            note: est.note || null,
-            disclaimer: 'estimate only — final billing settles when the generation completes',
-        }, null, 2));
+/** Parse --max-credits into a positive integer (or undefined when absent). */
+function maxCreditsOption(flags) {
+    const raw = flags.get('max-credits')?.[0];
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value <= 0) {
+        die(2, `--max-credits must be a positive integer (got "${raw}")`);
+    }
+    return value;
+}
+
+/** Render one estimate entry (server shape, or the local fallback's same shape). */
+function printEstimateEntry(item) {
+    if (!item || typeof item !== 'object') return;
+    if (item.error) {
+        log(`[estimate] model=${item.model} → ERROR: ${item.error}`);
         return;
     }
-    const pricingExtra = est.pricing === 'eco-chain' && est.channels
-        ? ` (${est.channels} channels, cheapest picked at runtime)`
-        : '';
-    log(`[estimate] model=${entry.id} pricing=${est.pricing}${pricingExtra}`);
-    if (rows.length) log(`  assumed: ${rows.join(', ')}`);
-    if (est.perSecond && est.min !== null && Number.isFinite(Number(merged.duration))) {
-        const rate = est.perSecond.min === est.perSecond.max
-            ? `${fmtCredits(est.perSecond.min)} credits/s`
-            : `${fmtCredits(est.perSecond.min)}-${fmtCredits(est.perSecond.max)} credits/s`;
-        log(`  rate: ${rate} x ${merged.duration}s`);
+    const taskBased = item.task_based === true ? ' taskBased=true' : '';
+    let cost = `${fmtCredits(item.estimated_cost)} credits`;
+    if (Array.isArray(item.chain) && item.chain.length) {
+        cost += ` — max ${fmtCredits(item.max_cost)} across ${item.chain.length} channels (cheapest picked at runtime, billed by the channel actually executed)`;
+    } else if (Number.isFinite(Number(item.max_cost)) && Number(item.max_cost) !== Number(item.estimated_cost)) {
+        cost += ` — max ${fmtCredits(item.max_cost)}`;
     }
-    log(`  est. ${formatEstimate(est)} — ESTIMATE ONLY; final billing settles when the generation completes`);
+    log(`[estimate] model=${item.model}${taskBased} est=${cost}`);
+    const follows = item.duration_follows;
+    if (follows && (Number(follows.outputDuration) > 0 || Number(follows.inputDuration) > 0)) {
+        log(`  duration follows source: ~${follows.inputDuration}s input → ~${follows.outputDuration}s output (probed)`);
+    }
+    if (item.note) log(`  note: ${item.note}`);
+}
+
+/** Local approximation entry (same shape as the server estimate entry) for key-less use. */
+function localEstimateEntry(entry, params) {
+    const { merged } = priceRelevantParams(entry, params);
+    const duration = Number(merged.duration);
+    const est = estimateCost(entry, merged, Number.isFinite(duration) ? duration : null);
+    return {
+        model: entry.id,
+        task_based: entry.taskBased === true,
+        estimated_cost: est.min,
+        max_cost: est.max,
+        pricing: est.pricing,
+        note: 'local approximation from catalog pricing (no API key configured); set OXWAI_MEDIA_API_KEY for the server-side estimate (pre-hold caliber)',
+        disclaimer: 'estimate only — final billing settles when the generation completes',
+    };
+}
+
+/** Key-less fallback: one catalog fetch, one local entry per model (errors as {model, error}). */
+async function localEstimateEntries(models, params) {
+    const items = catalogItems(unwrapCatalog(await fetchCatalog(null)));
+    const entries = [];
+    for (const model of models) {
+        const entry = items?.find((item) => item?.id === model);
+        if (!entry) {
+            entries.push({ model, error: `unknown model "${model}" — run \`models\` and use an exact id` });
+            continue;
+        }
+        entries.push(localEstimateEntry(entry, params));
+    }
+    return entries;
+}
+
+async function cmdEstimate(flags) {
+    const apiKey = (process.env.OXWAI_MEDIA_API_KEY || '').trim() || null;
+    const models = String(flags.get('m')?.[0] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (!models.length) die(2, 'estimate requires -m <model> (comma-separated for multiple; run `models` to list ids)');
+    const params = buildParams(flags);
+    const maxCredits = maxCreditsOption(flags);
+    /** @type {any[]} one entry per requested model, aligned with the -m order */
+    let entries;
+    if (apiKey) {
+        // Server-side estimate (POST /api/v1/models?action=estimate): pre-hold caliber —
+        // eco channel chain, task usage uplift, source-video duration probing. Free read,
+        // nothing charged. One failed model comes back as {model, error}, the rest succeed.
+        const body = { params };
+        if (maxCredits !== undefined) body.max_credits = maxCredits;
+        const result = await request({
+            path: `/api/v1/models?type=media&action=estimate&model=${models.join(',')}`,
+            method: 'POST',
+            body,
+            auth: apiKey,
+            timeoutMs: 120_000,
+        });
+        entries = Array.isArray(result) ? result : [result];
+    } else {
+        process.stderr.write('note: no API key configured — local approximation from catalog pricing;\n');
+        process.stderr.write('      set OXWAI_MEDIA_API_KEY for the server-side estimate (pre-hold caliber)\n');
+        entries = await localEstimateEntries(models, params);
+    }
+    if (flags.has('json')) {
+        log(JSON.stringify(entries, null, 2));
+        return;
+    }
+    for (const item of entries) printEstimateEntry(item);
+    log('');
+    if (apiKey) {
+        log('(all figures are server estimates in the pre-hold caliber — nothing charged by estimate; task-based models pre-hold estimated_cost on submit and settle at terminal state)');
+    } else {
+        log('(local approximation — set the API key for the server-side estimate)');
+    }
 }
 
 async function cmdModels(flags) {
@@ -784,15 +871,20 @@ async function cmdModels(flags) {
             log(String(item));
         }
     }
-    log('\n(eco = dynamically-priced economical variant; run `estimate -m <id>` for a params-aware cost estimate,');
-    log(' or --json for the full catalog: per-model params contract, modes, limits, cost)');
+    log('\n(eco = dynamically-priced economical variant; run `estimate -m <id>[,<id>...]` to compare');
+    log(' costs across models in one call — server-side, pre-hold caliber; or --json for the full catalog:');
+    log(' per-model params contract, modes, limits, cost)');
 }
 
-async function submitTask(model, params, auth) {
+async function submitTask(model, params, auth, maxCredits) {
     const result = await request({
         path: '/api/v1/tasks',
         method: 'POST',
-        body: { model, params },
+        body: {
+            model,
+            params,
+            ...(maxCredits !== undefined ? { max_credits: maxCredits } : {}),
+        },
         auth,
     });
     const taskId = result?.task_id;
@@ -878,15 +970,16 @@ async function cmdTask(flags) {
     const params = buildParams(flags);
     const outDir = flags.get('o')?.[0] || flags.get('out')?.[0] || DEFAULT_OUT_DIR;
     const noWait = (flags.get('no-wait')?.[0] || '') === 'true';
+    const maxCredits = maxCreditsOption(flags);
     const entry = await preflight('task', model, params, auth, {
         maxPromptChars: promptLimitOption(flags),
     });
     if (flags.has('dry-run')) {
-        printDryRun('task', entry, params);
+        printDryRun('task', entry, params, maxCredits);
         return;
     }
-    log(`> submitting task model=${model} ...`);
-    const taskId = await submitTask(model, params, auth);
+    log(`> submitting task model=${model}${maxCredits !== undefined ? ` max_credits=${maxCredits}` : ''} ...`);
+    const taskId = await submitTask(model, params, auth, maxCredits);
     if (noWait) {
         log(`task_id: ${taskId}`);
         log(`resume with:\n  node oxwai.mjs poll --task-id ${taskId} -o ${outDir}`);

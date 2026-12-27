@@ -36,8 +36,9 @@ All examples below use the node runner — substitute the runner you picked. Win
 
 0. **Check saved defaults.** If `~/.oxwai-media/preferences.json` (Windows: `%USERPROFILE%\.oxwai-media\preferences.json`) exists and holds a confirmed default for this media family, verify the model id is still in the live catalog, then use it without asking — say so in one line — and skip step 1's selection discussion. If the saved id is gone from the catalog, say so and continue with step 1. File format and rules: [references/model-selection.md](references/model-selection.md).
 1. **Choose the model — cost-aware.** Run `node scripts/oxwai.mjs models` for the quick list (it prints `type=`, `series=`, an `eco` marker, and the cost range). For an unfamiliar model id, run `node scripts/oxwai.mjs models --json` and read that model's entry: its `params` object IS the parameter contract, and it also carries modes, limits, and cost.
-   - **User named a model:** resolve the exact id. If a `-eco` twin exists in the catalog, never pick silently — run `estimate` for both variants at the planned resolution/duration and show the two estimated costs side by side (always labeled 预估/estimate: eco pricing is dynamic), explain the trade-off in one line, and let the user choose.
-   - **No model named:** infer the family and required capabilities from the request and the catalog (`capability` flags, `modes`, `description` positioning, cost), then either decide directly (cheap/quick jobs — state the pick and reason in one line) or offer up to three candidates with `estimate` numbers and a recommendation, and ask. Full procedure: [references/model-selection.md](references/model-selection.md).
+   - **User named a model:** resolve the exact id. If a `-eco` twin exists in the catalog, never pick silently — run **one** `estimate -m <id>,<id>-eco` call at the planned resolution/duration (a single request prices both) and show the two estimated costs side by side (always labeled 预估/estimate: eco pricing is dynamic), explain the trade-off in one line, and let the user choose.
+   - **No model named:** infer the family and required capabilities from the request and the catalog (`capability` flags, `modes`, `description` positioning, cost), then either decide directly (cheap/quick jobs — state the pick and reason in one line) or shortlist up to three candidates and price them **in one batched `estimate -m a,b,c` call** (the output array aligns with the -m order; a model that cannot be priced under the current params returns `{model, error}` without blocking the others — that error is exactly what submitting that model would hit). Then present a recommendation plus the alternatives with their estimate numbers and ask. Full procedure: [references/model-selection.md](references/model-selection.md).
+   - **Report the price before generating.** Whenever the estimate is ≳50 credits or the user shows any cost sensitivity, report the pre-hold figure (`estimated_cost` — for task-based models this is exactly what gets frozen on submit) and let the user confirm the model. For eco models also mention the worst case (`max_cost` across the fallback chain). Budget statements like "不要超过 100 积分" translate into `--max-credits 100` (see "Eco cost ceiling" below).
    - After the user makes an explicit choice among options, ask **once** whether to save it as the default for that family ("以后这类生成都默认用这个方案吗？"); if yes, write the preferences file. Never re-ask a family recorded as declined.
 2. **Prompt gate.** Before building params, classify the user's prompt for the chosen model: concrete and executable → proceed; conceptual/vague → propose one concrete rewrite (user's language, the model's prompt style and char limits, plus the param defaults you intend to submit) and confirm in a single round — fold the model/cost question of step 1 into the same turn when it is still open. Never rewrite TTS wording silently; honor "直接生成" by skipping the gate. Rubric and rewrite patterns: [references/prompt-gate.md](references/prompt-gate.md).
 3. **Choose sync vs async by the `taskBased` field.** In the catalog JSON every model entry carries `taskBased`: `true` → use `task` (returns a task id; the CLI polls to completion and downloads for you), `false` → use `gen` (returns results in one call). Do NOT guess by model type — the catalog mixes both (e.g. many image models are task-based).
@@ -53,6 +54,14 @@ When the request is an anime-style fight/combat video on Kling — triggers: 可
 3. **One confirmation round.** Fold everything into the prompt-gate round (step 2): compiled prompt + model + params + both estimates (480p draft ≈ and 1080p final ≈), ask once. "直接生成" / an explicit final-quality ask skips straight to submission.
 4. **Submit via `task` with `--dry-run` first**, then for real. First paid run defaults to a 480p draft (the methodology's own test path); after the user validates the draft, rerun the same prompt at 1080p. On moderation refusals, follow the reference's three-step rejection triage instead of rewording blindly.
 
+## Eco cost ceiling (`--max-credits`)
+
+When the user picks an `-eco` model, they can cap the spend in credits. Channels priced above the cap are excluded from execution **and** fallback, and the server pre-hold stays within it — so the generation either runs inside the budget or fails at estimate/submit time instead of billing more than the user accepted.
+
+1. **Pre-check the cap** with `estimate -m <eco-model> -p ... --max-credits <n>` — same params you plan to submit. If the response errors (or the chain comes back unusable), the cap is too low for those params: say so, suggest raising it or switching to the standard model.
+2. **Submit with the cap**: `task -m <eco-model> -p ... --max-credits <n>` (task route only — sync `gen` never runs eco models).
+3. When the user states a budget ("不要超过 100 积分"), translate it to `--max-credits 100` and say so in one line. Never invent a cap the user did not give.
+
 ## Commands
 
 ```bash
@@ -61,16 +70,22 @@ When the request is an anime-style fight/combat video on Kling — triggers: 可
 # --json = full catalog incl. per-model params contract.
 node scripts/oxwai.mjs models [--json]
 
-# Estimate the credits cost of one call from catalog pricing — no billable call, no key
-# needed. Omitted params fall back to the model's defaults. Eco models return a range
-# (dynamic pricing); the settled cost prints after generation.
-node scripts/oxwai.mjs estimate -m <model> [-p key=value]... [--params-json '<json>'] [--json]
+# Estimate the credits cost of the planned submission — server-side, same caliber
+# the server pre-holds on submit (eco channel chain, task usage uplift, source-video
+# duration probing). Free read: no billable call, nothing charged. Multiple models
+# comma-separated in one call: the output array aligns with the -m order; a model that
+# cannot be priced returns {model, error} without blocking the others. --max-credits
+# pre-checks the eco ceiling. Without an API key: local approximation from catalog
+# pricing (the output says so).
+node scripts/oxwai.mjs estimate -m <model>[,<model>...] [-p key=value]... [--params-json '<json>'] [--max-credits <n>] [--json]
 
 # Sync generation: images / TTS / music / sound / tools → prints saved file paths + cost
 node scripts/oxwai.mjs gen -m <model> [-p key=value]... [--params-json '<json>'] [-o <dir>]
 
-# Async generation: video / digital human → submits, polls, downloads automatically
-node scripts/oxwai.mjs task -m <model> [-p key=value]... [--params-json '<json>'] [-o <dir>] [--no-wait] [--interval 5] [--timeout 1800]
+# Async generation: video / digital human → submits, polls, downloads automatically.
+# --max-credits <n> = eco cost ceiling (channels above it excluded from execution and
+# fallback; the pre-hold stays within the ceiling; non-eco models ignore it).
+node scripts/oxwai.mjs task -m <model> [-p key=value]... [--params-json '<json>'] [-o <dir>] [--no-wait] [--interval 5] [--timeout 1800] [--max-credits <n>]
 
 # Resume polling a submitted task (e.g. after a timeout) and download outputs
 node scripts/oxwai.mjs poll --task-id <id> [-o <dir>]
@@ -94,9 +109,15 @@ node scripts/oxwai.mjs task -m <video-model-id> -p prompt="camera slowly pushes 
 # Generate speech
 node scripts/oxwai.mjs gen -m <tts-model-id> -p text="今天天气不错" -p voice=female-warm
 
-# Compare a model with its eco twin before spending (eco prices are dynamic — estimates)
-node scripts/oxwai.mjs estimate -m seedance-2.5 -p resolution=1080p -p duration=5
-node scripts/oxwai.mjs estimate -m seedance-2.5-eco -p resolution=1080p -p duration=5
+# Compare a model with its eco twin before spending — one batched call
+# (eco prices are dynamic — estimates)
+node scripts/oxwai.mjs estimate -m seedance-2.5,seedance-2.5-eco -p resolution=1080p -p duration=5
+
+# Price three candidates at once, then let the user pick
+node scripts/oxwai.mjs estimate -m kling-4.5,kling-4.5-eco,seedance-2.5-eco -p resolution=1080p -p duration=5
+
+# Pre-check an eco budget cap at the planned params before submitting
+node scripts/oxwai.mjs estimate -m kling-4.5-eco -p resolution=1080p -p duration=5 --max-credits 100
 ```
 
 (The `-m` values above are placeholders — always use real ids from `models`.)
@@ -124,5 +145,5 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 - **Debug without spending.** Never probe a billable endpoint with raw `curl`/`fetch`. Use `--dry-run`, then make one intentional generation call. Reconcile store billing by successful request IDs, not by counting every rejected 400.
 - **Video takes minutes.** Keep `task` polling as-is; do not submit duplicates while one is running. If the user asks for several clips, submit them as separate sequential commands.
 - **Prompt quality matters.** For image and video models, write rich, concrete prompts (subject, framing, lighting, motion, style, mood). When the user is vague, run the prompt gate: propose one concrete rewrite and confirm in a single round instead of interrogating; if the user declines optimization or asks for speed, make tasteful cinematic choices yourself and say which you made.
-- **Costs are estimates until settled.** Any credit figure you show before generation comes from `estimate` / `--dry-run` and must be presented as an estimate (预估). Eco-model pricing is dynamic; report the settled cost the CLI prints after generation, and flag the difference when it matters. Never do cost math by hand from the catalog JSON — use `estimate`.
+- **Costs are estimates until settled.** Any credit figure you show before generation comes from `estimate` / `--dry-run` and must be presented as an estimate (预估). With the API key set, `estimate` calls the server estimate API and returns the **pre-hold caliber** — `estimated_cost` for a task-based model is exactly what gets frozen on submit (usage-priced models include the 20% safety uplift), eco models carry `max_cost` (worst case across the fallback chain) and the `--max-credits` pre-check. Eco-model pricing is dynamic; report the settled cost the CLI prints after generation, and flag the difference when it matters. Never do cost math by hand from the catalog JSON — use `estimate`. Without a key, estimates are local approximations and the output labels them so.
 - **Prompt limits can lag the catalog.** A catalog description may advertise more space than the service enforces. For example, Seedream 5.0 Flash advertised 300 CJK chars, but longer prompts returned an opaque 400 after a 45-char CJK prompt succeeded. Until its catalog exposes the real maximum, pass `--max-prompt-chars 45` for that model and compress the prompt if preflight rejects it. Do not probe an unknown limit with billable calls.

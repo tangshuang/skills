@@ -2,22 +2,34 @@
 
 Two entry points — the user named a model, or they didn't — plus a saved-defaults
 mechanism so a confirmed plan is reused silently afterwards. In every path, cost figures
-you show the user come from `oxwai estimate` (deterministic catalog math), are always
+you show the user come from `oxwai estimate` (server-side, pre-hold caliber), are always
 labeled an **estimate** (预估), and are never invented.
 
 ## The estimate command
 
 ```bash
-node scripts/oxwai.mjs estimate -m <model> [-p resolution=1080p] [-p duration=5] [--json]
+node scripts/oxwai.mjs estimate -m <model>[,<model>...] [-p resolution=1080p] [-p duration=5] [--max-credits <n>] [--json]
 ```
 
-- No billable call, no API key needed. Omitted params fall back to the model's declared
-  defaults, and the output says which values were assumed.
-- Computes from `costDetail` tiers (per-resolution rates × duration, plus additive
-  approximations) or, for `-eco` models, from the `ecoChain` channel rates (cheapest
-  channel at runtime × duration) — a **range**, because eco pricing is dynamic.
-- It does not model two-phase draft modes (`reference_id=draft*`) or the
-  `model=guaranteed` official-price fallback; when those apply, say so in words.
+- Free read — no billable call, nothing is charged. With the API key set it calls the
+  server estimate API (`POST /api/v1/models?type=media&action=estimate`) and returns the
+  **pre-hold caliber**: `estimated_cost` is what a task-based model would freeze on
+  submit (usage-priced models include the 20% safety uplift), `max_cost` is the worst
+  case across the eco fallback chain, and `duration_follows` modes get their source
+  video probed server-side. Eco models also carry the desensitized `chain` (channel
+  numbers + per-channel charge). Params you omit fall back to the model's declared
+  defaults server-side.
+- **Multiple models in one call** via commas: the output array aligns with the `-m`
+  order; a model that cannot be priced under the current params (unknown id, params
+  outside the billing tiers, empty eco chain) returns `{model, error}` without blocking
+  the others — and that error is exactly what submitting that model would hit, so it is
+  selection signal, not noise.
+- `--max-credits <n>` pre-checks the eco ceiling: channels above it drop out of the
+  estimate the same way they drop out of execution; an error/empty chain means the cap
+  is too low for those params.
+- Without an API key the command falls back to a local approximation from catalog
+  pricing (rates × duration) and labels itself so — treat those numbers as rough and
+  prefer configuring the key.
 
 ## Eco variants (`-eco`)
 
@@ -32,6 +44,13 @@ recommended), `per_second` / `per_call` (lock the billing shape), and on some mo
 `guaranteed` — if every eco channel fails, generation falls back to the official channel
 **at official list price** (use only when the user must get the video).
 
+**Cost ceiling.** The user can cap an eco run: `task ... --max-credits <n>` excludes
+channels priced above n from execution and fallback, and the pre-hold stays within the
+cap — the generation either runs inside the budget or fails instead of billing more than
+the user accepted. Pre-check with `estimate ... --max-credits <n>` first (same params);
+an error means no channel fits the budget at those params. Translate explicit budgets
+("不要超过 100 积分") into `--max-credits 100` and say so in one line; never invent a cap.
+
 Trade-off guidance: eco for drafts, iteration, bulk and cost-sensitive runs; the standard
 model when the user needs predictable pricing, or when the eco twin lacks a capability the
 request needs — compare the `capability` flags (some eco variants drop first/last-frame,
@@ -44,10 +63,12 @@ reference-video or audio output).
    confirm only when genuinely ambiguous).
 2. **Eco-twin check:** look up `<id>-eco` in the catalog (and if the user named an eco id,
    the non-eco `<id minus -eco>`). When a twin exists, do **not** silently pick either:
-   run `estimate` for both with the resolution/duration you plan to submit and show a
-   two-row comparison — model, estimated cost, pricing type, one-line trade-off — then let
-   the user choose. Fold this question into the prompt-gate round when both are pending,
-   so the user answers once.
+   run **one** `estimate -m <id>,<id>-eco` call with the resolution/duration you plan to
+   submit (a single request prices both) and show a two-row comparison — model, estimated
+   cost, worst case, pricing type, one-line trade-off — then let the user choose. Fold
+   this question into the prompt-gate round when both are pending, so the user answers
+   once. If the user picks the eco twin and mentions a budget, apply the ceiling flow
+   above.
 3. No twin → proceed with the named model.
 
 ## Path B — no model named
@@ -60,9 +81,10 @@ reference-video or audio output).
    intended strengths.
 3. **Budget signals:** "草稿 / 试试 / 批量 / 便宜" → lead with eco and flash/minimax-h3-eco
    class picks at modest resolution; "正式 / 头图 / 宣传片 / 片头" → flagship or pro tiers.
-4. **Compose the menu:** filter by capability, estimate each survivor at the planned
-   params, then present a recommendation plus at most two alternatives (one cheaper, one
-   higher-end) with estimated costs and a one-line reason each.
+4. **Compose the menu:** filter by capability, price the survivors in **one batched
+   `estimate -m a,b,c` call** at the planned params, then present a recommendation plus
+   at most two alternatives (one cheaper, one higher-end) with estimated costs and a
+   one-line reason each.
 5. **Decide vs ask:** when the estimate is small (≲50 credits) or the user asked for
    something quick, just decide and state the pick and reason in one line. Otherwise ask
    with the menu. Never present more than three options.
