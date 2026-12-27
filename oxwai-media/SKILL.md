@@ -1,6 +1,6 @@
 ---
 name: oxwai-media
-description: Generate AI media — images, videos, TTS voiceovers, music, sound effects — through the Oxwai open API with a single API key. Use when the user asks to generate/create/edit an image, create/animate a video (text-to-video, image-to-video), synthesize speech or a soundtrack, or explicitly mentions Oxwai. Triggers on "生成图片", "画一张", "文生视频", "图生视频", "生成视频", "配音", "配乐", "音效", "generate an image", "make a video", "text to video", "image to video", "text to speech", "generate music", or any AI media generation request, even when no model is named. Also covers picking/recommending a model for a generation and estimating its credit cost ("用哪个模型", "推荐个模型", "更便宜的方案", "eco", "estimate cost"). Kling/可灵 anime-combat fight videos ("可灵", "kling", "kling 4.5", "动漫打斗", "动画打斗", "二次元打斗", "作画", "二创视频", "anime fight", "anime combat", "sakuga") route to the specialized flow in references/kling-anime-combat.md — prompt compile plus eco-first kling-4.5 model resolution.
+description: Generate AI media — images, videos, TTS voiceovers, music, sound effects — through the Oxwai open API with a single API key. Use when the user asks to generate/create/edit an image, create/animate a video (text-to-video, image-to-video), synthesize speech or a soundtrack, or explicitly mentions Oxwai. Triggers on "生成图片", "画一张", "文生视频", "图生视频", "生成视频", "配音", "配乐", "音效", "generate an image", "make a video", "text to video", "image to video", "text to speech", "generate music", or any AI media generation request, even when no model is named. Also covers picking/recommending a model for a generation and estimating its credit cost ("用哪个模型", "推荐个模型", "更便宜的方案", "eco", "estimate cost"). Kling/可灵 anime-combat fight videos ("可灵", "kling", "kling 4.5", "动漫打斗", "动画打斗", "二次元打斗", "作画", "二创视频", "anime fight", "anime combat", "sakuga") route to the specialized flow in references/kling-anime-combat.md — prompt compile plus eco-first kling-4.5 model resolution. Chinese colossal-aesthetic still images ("中式巨物", "巨物美学", "白玉京", "天宫", "云上宫阙", "悬空宫城", "巨构", "奇观", "中式赛博", "colossal", "megalophobia", "megastructure", xianxia heavens, poetry-to-scene) route to references/chinese-colossal-image.md — wonder-pattern prompt compile on any image model the user picks from the catalog.
 ---
 
 # Oxwai Media
@@ -55,6 +55,15 @@ When the request is an anime-style fight/combat video on Kling — triggers: 可
 3. **One confirmation round.** Fold everything into the prompt-gate round (step 2): compiled prompt + model + params + both estimates (480p draft ≈ and 1080p final ≈), ask once. "直接生成" / an explicit final-quality ask skips straight to submission.
 4. **Submit via `task` with `--dry-run` first**, then for real. First paid run defaults to a 480p draft (the methodology's own test path); after the user validates the draft, rerun the same prompt at 1080p. On moderation refusals, follow the reference's three-step rejection triage instead of rewording blindly.
 
+## Specialized flow: Chinese colossal image (中式巨物生图)
+
+When the request is a Chinese colossal-aesthetic still image — triggers: 中式巨物 / 巨物美学 / 白玉京 / 天宫 / 仙宫 / 云上宫阙 / 悬空宫城 / 巨构 / 奇观 / 中式赛博 / colossal / megalophobia / megastructure, a xianxia-heaven brief, a poem to turn into a scene, or a reference image to translate into the Chinese colossal style — read [references/chinese-colossal-image.md](references/chinese-colossal-image.md) first and follow it end to end:
+
+1. **Model selection is fully open — no default model.** Pull `models --type image` and let the user pick; when nothing is named, recommend per the standard procedure ([references/model-selection.md](references/model-selection.md)): capability fit + one batched quote, at most three options; a single survivor gets the direct confirm question, not a menu. The user's pick always wins. One adaptation gate: the methodology compiles long paragraph prompts (250-350 CJK chars), so read the chosen entry's `params.prompt.desc` cap and compress into it — on short-prompt models (the flash-tier ~45-char incident) flag the trade-off and let the user decide.
+2. **Compile** with the reference's procedure — pick a wonder archetype, write the one-second impossible relation, fill the seven scene genes, attach the scale-evidence chain (monumental operators for far-field, ambience operators for near-field), pass the three purity gates, output three prompt groups (dense / balanced / sparse × complementary cameras). Specialized architectural terms stay in Chinese characters in both language versions (斗栱 / 庑殿 / 鸱吻 …).
+3. **Quote stage + one confirmation round** (folds into the prompt gate): three groups + chosen model + per-image and ×3 quotes + aspect ratios; ask once whether to generate all three or a subset.
+4. **Submit via `--dry-run` first** — `gen` for sync entries, `task` for task-based ones (trust the `taskBased` field, e.g. minimax-h3-image) — one call per image. On drift (miniature / cyber / European pastiche), diagnose via the reference's failure table and regenerate only the failed group.
+
 ## Eco cost ceiling (`--max-credits`)
 
 When the user picks an `-eco` model, they can cap the spend in credits. Channels priced above the cap are excluded from execution **and** fallback, and the server pre-hold stays within it — so the generation either runs inside the budget or fails at estimate/submit time instead of billing more than the user accepted.
@@ -66,10 +75,12 @@ When the user picks an `-eco` model, they can cap the spend in credits. Channels
 ## Commands
 
 ```bash
-# List models (authenticated /api/v1/models?type=media when OXWAI_MEDIA_API_KEY is set,
+# List models (authenticated /api/v1/models?type=... when OXWAI_MEDIA_API_KEY is set,
 # public catalog otherwise). Quick list marks type=, series=, eco, cost range;
-# --json = full catalog incl. per-model params contract.
-node scripts/oxwai.mjs models [--json]
+# --type <video|image|tts|...> filters by model type (omit or "media" for all media
+# models — handy when you only need the video or image shortlist); --json = full
+# catalog incl. per-model params contract.
+node scripts/oxwai.mjs models [--type <t>] [--json]
 
 # Estimate the credits cost of the planned submission — server-side, same caliber
 # the server pre-holds on submit (eco channel chain, task usage uplift, source-video

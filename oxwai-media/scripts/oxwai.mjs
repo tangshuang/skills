@@ -30,11 +30,13 @@ const DEFAULT_TASK_TIMEOUT = 1800; // seconds (video can take a long time)
 const GEN_TIMEOUT = 600_000; // ms — sync generation can take tens of seconds to minutes
 
 const USAGE = `Usage:
-  node oxwai.mjs models [--json]
-      List available models from the public catalog.
-      Default prints one model id per line (with type=, series=, an "eco"
-      marker for -eco models, and the cost range); --json prints the full
-      catalog (params contract / modes / limits / cost per model).
+  node oxwai.mjs models [--type <media|video|image|tts|...>] [--json]
+      List available models from the media catalog. Default prints one model
+      id per line (with type=, series=, an "eco" marker for -eco models, and
+      the cost range); --json prints the full catalog (params contract /
+      modes / limits / cost per model). --type filters by the model type
+      (video / image / tts / music / sound / asr / tool / digital_human);
+      omit it (or media) for the whole media catalog.
 
   node oxwai.mjs estimate -m <model>[,<model>...] [-p key=value]... [--params-json <json>]
                           [--max-credits <n>] [--json]
@@ -127,7 +129,7 @@ function parseArgv(argv) {
     const VALUE_FLAGS = new Map([
         ['p', true], ['m', true], ['o', true], ['out', true],
         ['params-json', true], ['task-id', true], ['interval', true], ['timeout', true],
-        ['max-prompt-chars', true], ['max-credits', true],
+        ['max-prompt-chars', true], ['max-credits', true], ['type', true],
     ]);
     for (let i = 0; i < rest.length; i += 1) {
         const token = rest[i];
@@ -371,9 +373,9 @@ function fail(err) {
     die(1, `${String(err?.message || err)}${hint ? `\n${hint}` : ''}`);
 }
 
-async function fetchCatalog(auth = null) {
+async function fetchCatalog(auth = null, type = 'media') {
     if (auth) {
-        const json = await request({ path: '/api/v1/models?type=media', auth });
+        const json = await request({ path: `/api/v1/models?type=${encodeURIComponent(type)}`, auth });
         if (!(json?.object === 'list' && Array.isArray(json?.data))) return json;
         process.stderr.write('note: this server does not support ?type=media yet (returned the OpenAI chat list); using the public catalog\n');
     }
@@ -839,9 +841,15 @@ async function cmdEstimate(flags) {
 }
 
 async function cmdModels(flags) {
-    // With a key, use the authenticated v1 media catalog; without one, the public catalog
+    // With a key, use the authenticated v1 media catalog; without one, the public catalog.
+    // --type <t> (video / image / tts / ...): with a key the server filters; without one
+    // (public catalog, unfiltered) apply the same filter locally — idempotent either way.
     const apiKey = (process.env.OXWAI_MEDIA_API_KEY || '').trim();
-    const json = unwrapCatalog(await fetchCatalog(apiKey));
+    const typeFilter = String(flags.get('type')?.[0] || '').trim();
+    const json = unwrapCatalog(await fetchCatalog(apiKey, typeFilter || 'media'));
+    if (typeFilter && json && typeof json === 'object' && Array.isArray(json.models)) {
+        json.models = json.models.filter((item) => item?.type === typeFilter);
+    }
     if (flags.has('json')) {
         log(JSON.stringify(json, null, 2));
         return;
@@ -855,7 +863,7 @@ async function cmdModels(flags) {
         log(JSON.stringify(json, null, 2));
         return;
     }
-    log(`# ${items.length} models`);
+    log(`# ${items.length} models${typeFilter ? ` (type=${typeFilter})` : ''}`);
     for (const item of items) {
         if (item && typeof item === 'object' && item.id) {
             const parts = [String(item.id)];

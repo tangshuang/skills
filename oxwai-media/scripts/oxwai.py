@@ -4,7 +4,7 @@
 Feature-equivalent sibling of oxwai.mjs — same commands, flags, output
 format and exit codes. Use whichever runtime the machine has.
 
-  models [--json]                     list models from the public catalog
+  models [--type <t>] [--json]        list media models (optionally filtered by type)
   estimate -m <model>[,<model>...]    estimate the credits cost of the planned
                                       submission (server-side, pre-hold caliber;
                                       local approximation without an API key)
@@ -473,9 +473,10 @@ def unwrap_envelope(payload):
     return payload
 
 
-def fetch_catalog(auth=None):
+def fetch_catalog(auth=None, type_='media'):
     if auth:
-        payload = request('/api/v1/models?type=media', auth=auth, timeout=30)
+        # type 值为字母数字（media/video/image/…），无需 URL 编码
+        payload = request(f'/api/v1/models?type={type_}', auth=auth, timeout=30)
         if not (isinstance(payload, dict) and payload.get('object') == 'list'
                 and isinstance(payload.get('data'), list)):
             return payload
@@ -715,9 +716,15 @@ def cmd_estimate(args):
 
 
 def cmd_models(args):
-    # With a key, use the authenticated v1 media catalog; without one, the public catalog
+    # With a key, use the authenticated v1 media catalog; without one, the public catalog.
+    # --type <t>: with a key the server filters; without one (public catalog, unfiltered)
+    # apply the same filter locally — idempotent either way.
     key = os.environ.get('OXWAI_MEDIA_API_KEY', '').strip()
-    payload = unwrap_envelope(fetch_catalog(key))
+    type_filter = str(getattr(args, 'type', '') or '').strip()
+    payload = unwrap_envelope(fetch_catalog(key, type_filter or 'media'))
+    if type_filter and isinstance(payload, dict) and isinstance(payload.get('models'), list):
+        payload = {**payload, 'models': [m for m in payload['models']
+                                         if isinstance(m, dict) and m.get('type') == type_filter]}
     if args.json:
         log(json.dumps(payload, ensure_ascii=False, indent=2))
         return
@@ -730,7 +737,7 @@ def cmd_models(args):
         log('(catalog shape not recognized — printing full JSON)')
         log(json.dumps(payload, ensure_ascii=False, indent=2))
         return
-    log(f'# {len(items)} models')
+    log(f"# {len(items)} models{f' (type={type_filter})' if type_filter else ''}")
     for item in items:
         if isinstance(item, dict) and item.get('id'):
             parts = [str(item['id'])]
@@ -845,8 +852,12 @@ def build_parser():
                                      description='Oxwai Media CLI (Python, zero-dependency)')
     sub = parser.add_subparsers(dest='command', required=True)
 
-    p_models = sub.add_parser('models', help='list models from the public catalog')
+    p_models = sub.add_parser('models', help='list models from the media catalog '
+                                              '(filter by --type when given)')
     p_models.add_argument('--json', action='store_true', help='print the full catalog JSON')
+    p_models.add_argument('--type', default=None,
+                       help='filter by model type: video / image / tts / music / sound / asr / '
+                            'tool / digital_human (omit or "media" for the whole media catalog)')
 
     p_est = sub.add_parser('estimate', help='estimate the credits cost of the planned submission '
                                             '(server-side, pre-hold caliber; local approximation without a key)')
