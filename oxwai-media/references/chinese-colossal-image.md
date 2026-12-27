@@ -13,7 +13,7 @@ The SKILL.md protocol applies as is (collect → one ask round → execute). **M
 - **Input slot.** Reference-image input needs an image input slot — check `inputFiles` when shortlisting (`image` on most entries, `image_urls` on minimax-h3-image).
 - **Prompt capacity.** The methodology's medium is a long paragraph (a compiled prompt naturally runs 250-350 CJK chars or 400-600 EN words). Target the chosen model's `params.prompt.desc` cap — e.g. seedream's ≤300 CJK / 600 EN words — compress prose, never truncate. No declared cap → compile at full length (SKILL.md → Important rules). A smaller catalog cap is a mismatch worth one line in the round (hard compression to a sparse sketch, or a roomier model).
 - **One prompt, one image.** The deliverable is **one prompt**, and **exactly one image is generated per request** from it (SKILL.md → One output per request). Quote that single image in block ①.
-- **Style.** SKILL.md's default applies: photorealistic photography — real light, atmosphere, and lens. The aesthetic routes below choose content, not render style; take a non-photographic route (e.g. blueprint-develop) only when the user explicitly asks for it.
+- **Style.** SKILL.md's default applies, and the Render register below says the same: photorealistic photography, locked into the prompt's first clause (「写实摄影，实拍」 / "Photorealistic photograph, shot on …"). The aesthetic routes below choose content, not render style; a non-photographic route (blueprint, concept art) is taken only when the user explicitly asks for it.
 - **Prompt output.** One self-sufficient paragraph, in a fenced code block the user can copy verbatim, in the user's language. Variants — other densities, other cameras, a translation — only when the user explicitly asks for them.
 - **Ratio and resolution.** `aspect_ratio=9:16` + 1K unless the user states otherwise, and the one prompt is composed to fit that single ratio — never a prompt per ratio, never a ratio switch on your own. Block ② shows both so the user can swap them.
 - **Contract.** The ratio param is `aspect_ratio` on seedream / qwen / wan / z-image. Image models are mostly sync `gen` (minimax-h3-image is task-based → `task`) — the `taskBased` field is authoritative.
@@ -35,7 +35,7 @@ Two pillars, both mandatory:
 | **Rough** | Some of: subject / mood / elements / a poem / a reference description | Archetype as skeleton; user's elements replace the matching modules; fill gaps with creative defaults |
 | **Complete** | An existing prompt or full scene description | Treat as diagnose-and-refine: validate against the hard rules (impossible relation / scale chain / purity gates), fix gaps and hard errors only — never rearrange the user's structure |
 
-**Question discipline**: only decisive ambiguities, asked once in the ask round's block ⑤, max 3 plain questions — ① how to handle figures (default: a robed figure seen from behind as the scale anchor); ② aesthetic route (default: xianxia epic; alternatives: historical realism / blueprint-develop); ③ density (default: balanced — the three-tier set only when the user asks for variants). The ultra-rough tier asks none of these.
+**Question discipline**: only decisive ambiguities, asked once in the ask round's block ⑤, max 3 plain questions — ① how to handle figures (default: a robed figure seen from behind as the scale anchor); ② aesthetic route (default: xianxia epic, photographed as real; alternatives: historical realism — also photographic — or blueprint-develop, non-photographic, only when the user asks); ③ density (default: balanced — the three-tier set only when the user asks for variants). The ultra-rough tier asks none of these.
 
 ### Five-step compile
 
@@ -48,6 +48,7 @@ Two pillars, both mandatory:
 ### Output contract
 
 - **Default: one prompt** — one self-sufficient paragraph: balanced density, the one distance the subject calls for (三远法 below), written for the slot's aspect ratio. Exactly one image is generated from it per request. The user may name density, camera, elements, or aspect ratio.
+- **Medium lock — the first clause.** Open with the photographic register (「写实摄影，实拍」 / "Photorealistic photograph, shot on …") and keep every look-word photographic; concept-art, matte-painting, CG, illustration, and 3D wording is banned unless the user asked for that look (see Render register below).
 - Deliver it as a **self-sufficient complete paragraph inside a fenced code block** — the user copies it verbatim — under a one-line heading `### {title} ({route} · {camera} · {ratio})`. Write it in the user's language; add the equivalent translation as a second code block only when the user asks for one (an equivalent translation, never a summary).
 - **Specialized architectural terms stay in Chinese characters in both languages** (斗栱 / 庑殿 / 鸱吻 / 须弥座 …) — image models respond to these stably and Chinese-trained models read them natively; embed them directly even in English prose (e.g. "monumental 斗栱 bracket sets", "a white-marble 须弥座 terrace"). The nomenclature follows the orthodox tradition of the Song-dynasty 《营造法式》 (1103) and 梁思成《清式营造则例》 (1934); information content stays aligned across languages.
 - A model that never saw the conversation can still paint the frame: every fact it needs (figure costume, architectural family, light direction) is stated inside the prompt itself — no "as above", no deixis.
@@ -59,7 +60,7 @@ Two pillars, both mandatory:
 ### The three purity gates (check before and after drafting)
 
 1. **Pin the positive vocabulary**: the prompt lands at least one concrete form term each for elements/roof/plinth/decor (see the vocabulary tables). Generic labels — "Chinese palace", "ancient Chinese building" — are dead words. With the forms written out, the model has no room to drift Western — the strongest gate.
-2. **Negative self-check (not output by default)**: glass curtain walls, Western spires/castles, billboard walls, kimono / torii / Japanese signage, scale-less scenery piles — banned from the prompt and from the picture concept.
+2. **Negative self-check (not output by default)**: glass curtain walls, Western spires/castles, billboard walls, kimono / torii / Japanese signage, scale-less scenery piles — banned from the prompt and from the picture concept. So is concept-art / matte-painting / CG-render / illustration wording, unless the user asked for that look.
 3. **China-vs-Japan discrimination**: Chinese roofs are 庑殿 / 歇山 / 攒尖 with sweeping upturned eaves; 唐破风 or 千鸟破风 gables are Japanese — banned. Palette: vermilion-and-gold or blue-green mineral polychrome is Chinese; bare wood, grey tile and dry-landscape gravel read Japanese wabi-sabi — banned. English blacklist: wabi-sabi, zen garden, torii; never use bare "pagoda" — write the qualified form (密檐塔 dense-eave pagoda).
 
 ## Form vocabulary (lookup)
@@ -154,11 +155,11 @@ Scale phrasings: 只占画面下沿一角 — occupying only a sliver of the low
 
 ### Lighting & color families
 
-Lighting — **xianxia route** (default): warm gold dawn / sunset gold / cloud-sea diffusion; the night variant uses silver moonlight + warm lantern points, still no neon. **Blueprint route** (cold variant): cold blue only describes structure (wireframe / blueprint overlay on walls and 斗栱, like an undeveloped layer), warm-orange lanterns as accents only. Shared: volumetric fog / cool-above-warm-below / warm-near-cool-far.
+Lighting — **xianxia route** (default): warm gold dawn / sunset gold / cloud-sea diffusion; the night variant uses silver moonlight + warm lantern points, still no neon. **Blueprint route** (cold variant — only when the user asks for the blueprint look): cold blue only describes structure (wireframe / blueprint overlay on walls and 斗栱, like an undeveloped layer), warm-orange lanterns as accents only. Shared: volumetric fog / cool-above-warm-below / warm-near-cool-far.
 
 Three color families (limit the big areas, pick one per picture): 暖金粉霞 — pink-gold sky + warm gold light · 高调玉白 — porcelain-jade high key, faintly overexposed · 苍苔墨绿 — grey-green stone with moss + warm-gold window points.
 
-Render register (default): epic xianxia concept art / digital matte painting. Do not write "photorealistic"; switch to the photographic register only when the user asks for realism (camera and lighting vocabulary switch accordingly).
+**Render register (default): photorealistic photography.** Write every prompt as a real photograph of a place that exists: open with the medium lock (「写实摄影，实拍」 / "Photorealistic photograph, shot on …"), name a real camera position, lens, and light source, and describe materials as physical surfaces (stone grain, glaze, aged bronze patina, real mist). Never open with — or mention — 概念艺术 / concept art / 数字绘景 / matte painting / CG / 渲染 / illustration / 3D: those registers, like the blueprint look, are used only when the user explicitly asks for them. The wonder content (archetype, anomaly, transgression) stays exactly as this methodology defines it — only the register changes: an impossible scene photographed as real.
 
 **Hard boundary**: whatever the route, warm light shapes the architecture, cold light only outlines — once cold light floods, the frame slides into neon-street. Both routes ban neon signage, holographic ads, flying cars.
 
@@ -306,6 +307,7 @@ The first law of Chinese composition (邓石如: "疏处可以走马，密处不
 - [ ] References far-field, same depth plane, <1% and identifiable?
 - [ ] Main colossus 45%-65% with at least one off-frame extension? Negative space 28%-42% with air layering?
 - [ ] Focal length, camera, DOF, atmosphere mutually consistent?
+- [ ] Opens as a real photograph (medium lock), with no concept-art / matte-painting / CG / illustration wording — unless the user asked for that look?
 - [ ] Concrete form terms landed for elements/roof/plinth/decor? Purity gates passed?
 - [ ] Water, floating bodies, celestials, openings, reflections physically self-consistent?
 - [ ] Transgression ≤15%, scale broken in one place only?
@@ -343,7 +345,7 @@ Japanese torii, duplicated figures, text or watermarks.
 ### Example 2 | 檐角一隅 (sparse · 漏景 lattice-glimpse · 9:16)
 
 ```
-Minimalist close-up in the spirit of 计白当黑 (counted white as substance): through one
+Photorealistic close-up photograph, in the spirit of 计白当黑 (counted white as substance): through one
 冰裂纹 ice-crackle lattice window pane, only a single corner eave of a colossal structure is
 framed, tile rows glinting like slow water, a bead of water sliding down a metal rain chain
 from a 滴水 end tile, moss and aged patina legible on a small bronze bell, one crane skimming
@@ -356,14 +358,14 @@ architecture, neon, text or watermarks.
 
 ## Generation path (oxwai commands)
 
-**Flow: collect (SKILL.md → Phase 1) → one ask round → `gen --dry-run` (or `task` for a task-based entry) → generate — one prompt, one image.** `<model>` below is whatever the user chose — examples use `seedream-5.5` purely as illustration.
+**Flow: collect (SKILL.md → Phase 1) → one ask round → `gen --dry-run` (or `task` for a task-based entry) → generate — one prompt, one image.** `<model>` below is whatever the user chose; the shortlist ids are placeholders — take candidates from the live list each time, never from this example.
 
 ```bash
 # 1. Quick list for the image shortlist (read contracts per SKILL.md → Phase 1)
 node scripts/oxwai.mjs models --type image   # image entries with cost ranges
 
 # 2. Quote — batched over the shortlist at the planned params
-node scripts/oxwai.mjs estimate -m seedream-5.5,qwen-image-3.0,wan-2.7-image -p aspect_ratio=9:16 -p resolution=1K
+node scripts/oxwai.mjs estimate -m <a>,<b>,<c> -p aspect_ratio=9:16 -p resolution=1K
 
 # 3a. Text-to-image — submit the group's prompt paragraph in the user's language.
 #     One call, one image — the single prompt:

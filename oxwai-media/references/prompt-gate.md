@@ -12,7 +12,7 @@ Whatever the family or flow, the deliverable is **one prompt in a fenced code bl
 | Examples | "一只橘猫在雨后的霓虹小巷里慢走，手持镜头跟拍，赛博朋克色调" · "close-up of a barista's hands, morning window light, 35mm film look" | "帮我做个酷炫的产品宣传视频" · "来张高级感一点的海报" · "生成一段猫咪跳舞的视频" |
 | Also ready | An edit-mode instruction that names what changes; a reference/i2v request that describes the motion; a prompt the user explicitly pasted as final | Business goals mixed with no visuals ("要能吸引年轻女性下单"); a whole story/novel pasted for a 5-second clip (wrong altitude — compress it) |
 
-Borderline: short but filmable → treat as ready. Rich but aimed at the wrong medium or length → gate. When the user has already stated "just generate it, don't ask" / "直接生成，别问我" (this session), skip this prompt gate — make tasteful choices yourself and list them — but the generation gate in SKILL.md still applies.
+Borderline: short but filmable → treat as ready. Rich but aimed at the wrong medium or length → gate. When the user has already stated "just generate it, don't ask" / "直接生成，别问我" (this session), skip this prompt gate — make tasteful choices yourself and list them — but the generation gate in SKILL.md still applies. A ready prompt with no style stated still gets the medium lock as its first clause; a prompt that already names a style keeps it.
 
 ## Gate procedure (single round)
 
@@ -22,7 +22,7 @@ Borderline: short but filmable → treat as ready. Rich but aimed at the wrong m
 
 ## Rewrite patterns per family
 
-- **Default style.** Image and video prompts are photorealistic photography unless the user names another art style or the flow pins one (SKILL.md → Phase 1 · Slots).
+- **Default style.** Lock photorealistic photography into the first clause ("Photorealistic photograph, shot on …" / 「写实摄影，实拍」) and keep concept-art, illustration, and CG wording out; another art style only when the user names it or the flow pins one (SKILL.md → Phase 1 · Slots).
 - **Video (text-to-video):** subject + action → camera move (push in / pan / orbit / handheld / static) → lighting & atmosphere → style references → audio cue when `generate_audio` is on. One coherent shot reads better than a montage in one prompt.
 - **Video (image-to-video / reference):** the input image carries the scene — describe only the *motion and change*. With multiple reference images, bind characters the way the model's prompt desc suggests (e.g. Seedance Eco: "参考图1=角色A；参考图2=角色B").
 - **Video (first/last frame):** describe the transition between the frames, not the frames themselves.

@@ -11,7 +11,7 @@ Routed from SKILL.md (Specialized flows) for controlling a character's **facial 
 The SKILL.md protocol applies as is (collect → one ask round → execute). **Model choice is fully open — the methodology is engine-agnostic**: the compiled expression block embeds into any video model's prompt (t2v) or rides on a face reference image (i2v), and the user's pick always wins. On top of the protocol:
 
 - **Input slot.** A face / identity reference needs image-input support — check `inputFiles` and the `capability` flags when shortlisting (`first_frame_url` / `image` / `reference_image_urls`).
-- **Defaults.** 5 s, `aspect_ratio=16:9`, 480p, photorealistic, no dialogue, static chest-up close-up (below). Where the model offers no 480p tier, plan its lowest tier and flag it.
+- **Defaults.** 5 s, `aspect_ratio=16:9`, 480p, photorealistic (medium lock in the first clause of the camera block), no dialogue, static chest-up close-up (below). Where the model offers no 480p tier, plan its lowest tier and flag it.
 - **Prompt capacity.** The expression block targets ≤1200 chars; when it embeds into a larger prompt, the total must fit the entry's advertised cap — compress prose, never delete muscle intensities, asymmetries, or timing.
 - **Command.** Video models are task-based → `task` (the `taskBased` field is authoritative).
 
@@ -220,8 +220,9 @@ Deliver one `text` code block — the expression prompt body, directly embeddabl
 
 ```text
 [Camera & frame] 【镜头与画面】
-Shot size (expression work defaults to face / chest-up close-up), angle, DOF, and how the
-lighting plays on the face.
+Medium lock first: "Photorealistic live-action footage, real camera" / 写实摄影实拍 — unless the
+user named another style. Then shot size (expression work defaults to face / chest-up close-up),
+angle, DOF, and how the lighting plays on the face.
 
 [Expression · muscle directives] 【表情·肌肉指令】
 L1 base tint: <baseline muscle tone>.

@@ -56,7 +56,7 @@ Never ask the user for something the request, the saved preferences, the catalog
 
    Map the values onto each model's real param names and enums (`resolution="1K"` or `"1k"`, the closest `size`, …). Where a model offers no 480p tier, plan its lowest tier instead and flag it. **Pass the values explicitly in `estimate` and in the submission** — an omitted param falls back to the model's own catalog default, which differs (`aspect_ratio=16:9`, `720p`). Explicit user values and a specialized flow's own param plan always win.
 
-   **Style is photorealistic photography by default.** Write image and video prompts as a real scene shot on a camera — real materials and skin texture, natural light and shadow, true-to-life color, photographic depth of field — and say so in the prompt in plain terms ("photorealistic photograph, shot on a full-frame camera, natural light" / 写实摄影). No illustration, anime, 3D render, painting, or neon-CG look unless (a) the user explicitly names another art style for this request, or (b) a specialized flow pins its own style — the Kling anime-combat flow is always animation.
+   **Style is photorealistic photography by default — lock it into the first clause.** Open every image and video prompt with the medium lock: "Photorealistic photograph, shot on a full-frame camera, 35 mm lens, natural light" / 「写实摄影，实拍」 for images, "Photorealistic live-action footage, real camera" / 「写实摄影，实拍视频」 for video. Then write real materials and skin texture, a real light source, true-to-life color, photographic depth of field. Never use illustration, anime, 3D-render, painting, matte-painting, or concept-art wording — not in the opening, not anywhere. The only exceptions: (a) the user explicitly names another art style for this request, or (b) a specialized flow pins its own style — the Kling anime-combat flow is always animation. A flow's own "render register" text obeys the same default.
 
    **Count is 1 — always.** An image, a video, and an audio clip are each generated **one at a time**: never a batch, a grid, or a series in one call, and never several calls in a row, unless the user explicitly asks for more — a specific number, or a list of distinct items ("one per character"). A vague plural ("some", "a few", 几张) is not a request for more: plan 1 and ask for the exact number in ⑤. Leave every multi-output param at a single output (`n=1`; never switch on `sequential_image_generation` / `max_images`).
 5. **Shortlist.** Capability filter → at most three viable models (heuristics: [references/model-selection.md](references/model-selection.md)).
@@ -146,7 +146,7 @@ node scripts/oxwai.mjs task -m <model> [-p key=value]... [--params-json '<json>'
 node scripts/oxwai.mjs poll --task-id <id> [-o <dir>]
 ```
 
-Examples (the `-m` values are placeholders — always use real ids from `models`):
+Examples (`-m` values are placeholders — take real ids from the live `models` list each time; no id quoted in this skill is a default pick):
 
 ```bash
 # Text-to-image with the defaults
@@ -158,11 +158,11 @@ node scripts/oxwai.mjs task -m <video-model-id> -p prompt="camera slowly pushes 
 # Generate speech
 node scripts/oxwai.mjs gen -m <tts-model-id> -p text="今天天气不错" -p voice=female-warm
 
-# One batched quote for the shortlist — a model, its eco twin, a third candidate
-node scripts/oxwai.mjs estimate -m kling-4.5,kling-4.5-eco,seedance-2.5-eco -p aspect_ratio="16:9" -p resolution=480p -p duration=5
+# One batched quote for the shortlist — ids chosen from the live list for this request
+node scripts/oxwai.mjs estimate -m <a>,<b>,<c> -p aspect_ratio="16:9" -p resolution=480p -p duration=5
 
 # Pre-check an eco budget cap at the planned params
-node scripts/oxwai.mjs estimate -m kling-4.5-eco -p resolution=480p -p duration=5 --max-credits 100
+node scripts/oxwai.mjs estimate -m <eco-model> -p resolution=480p -p duration=5 --max-credits 100
 ```
 
 ## Error handling
@@ -187,7 +187,7 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 - **Billing.** Sync `gen` charges per successful call. `task` uses two-phase billing (hold on submit, settle at terminal state); **failed tasks are not charged**. Report the printed cost to the user. If a generation succeeds but download fails, the CLI prints the cost and saves the signed source in a `.failed-source.txt` file for an immediate retry — do not submit a duplicate solely because the first download failed.
 - **Debug without spending.** Never probe a billable endpoint with raw `curl`/`fetch`. Use `--dry-run`, then make one intentional generation call.
 - **No paid call without a go-ahead.** Listing and quoting are free and are the default deliverable; every billable `gen`/`task` call waits for 「开始生成」 unless `autoGenerate` is on in the preferences file — see The generation gate.
-- **Photorealistic by default.** Image and video prompts are written as real photography unless the user names another art style or a specialized flow pins its own (Kling anime-combat = animation) — Phase 1 → Slots.
+- **Photorealistic by default.** Every image and video prompt opens with the photographic medium lock, and concept-art / illustration / CG wording stays out of it; another art style only when the user names it or a specialized flow pins its own (Kling anime-combat = animation) — Phase 1 → Slots.
 - **One output per request.** Images, video, and audio each generate exactly one item — never several in one call, never several calls in a row — unless the user explicitly asks for more (Phase 1 → Slots). An explicit N is quoted as N and run as N single-output calls, one after another.
 - **Video takes minutes.** Keep `task` polling as-is; do not submit duplicates while one is running.
 - **Costs are estimates until settled.** Label every pre-generation credit figure as an estimate, in the user's language; report the settled cost after generation and flag eco differences. Never do cost math by hand from the catalog JSON — without a key, estimates are local approximations and the output says so.

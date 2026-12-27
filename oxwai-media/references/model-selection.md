@@ -8,7 +8,7 @@ Companion to the interaction protocol in SKILL.md — Phase 1 (collect) and Phas
 2. **Respect `limits`.** Duration ranges, the resolution and aspect-ratio lists, and reference counts are engine-enforced — don't request beyond them.
 3. **Read the positioning.** Each entry's `name` / `description` carries its intended strength (e.g. "30秒直出，精准控制", "适合动画创作，高级感分镜", "Lightweight and efficient, ultra-low cost"). Tier words in the id are capability tiers, not typos: `flash` / `mini` = light and cheap, `pro` = high end.
 4. **Budget signals.** "draft / quick test / batch / cheap" (草稿 / 试试 / 批量 / 便宜) → lead with eco and flash/mini picks; "final / hero image / promo / title sequence" (正式 / 头图 / 宣传片 / 片头) → flagship or pro tiers.
-5. **At most three** candidates reach the ask round. One survivor gets the direct confirm question, never a menu.
+5. **At most three** candidates reach the ask round, chosen from the live list for each request — the ids quoted in this skill's examples illustrate syntax and are never a default shortlist. Make the three genuinely different (the recommended pick, a cheaper option, a higher-end option) rather than three near-equivalents. One survivor gets the direct confirm question, never a menu.
 
 ## Reading an estimate
 
@@ -43,7 +43,7 @@ Path: `~/.oxwai-media/preferences.json` (Windows `%USERPROFILE%\.oxwai-media\pre
   "autoGenerate": true,
   "autoGenerateMaxCredits": 50,
   "defaults": {
-    "video": { "model": "seedance-2.5-eco", "params": { "resolution": "480p", "duration": 5 }, "autoGenerate": false }
+    "video": { "model": "<model-id>", "params": { "resolution": "480p", "duration": 5 }, "autoGenerate": false }
   },
   "preferEco": true,
   "declined": ["image"]
