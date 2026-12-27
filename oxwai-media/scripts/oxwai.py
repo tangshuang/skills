@@ -506,10 +506,36 @@ def get_model_entry(model, auth=None):
 def validate_catalog_params(entry, params):
     issues = []
     contracts = entry.get('params') or {}
+    file_slots = entry.get('inputFiles') or {}
+    url_re = re.compile(r'^(https?://|data:)', re.I)
     for key, value in params.items():
         contract = contracts.get(key)
-        if contract is None:
+        file_slot = file_slots.get(key)
+        if contract is None and file_slot is None:
             issues.append(f'unknown param "{key}"')
+            continue
+        if file_slot is not None:
+            # Input-file slot (e.g. first_frame_url, reference_image_urls): values are
+            # public http(s) URLs or base64 data URLs. Multiple-file slots take an array
+            # (a single bare URL is normalized to a one-element list for submission).
+            is_multiple = file_slot.get('multiple') is True
+            if isinstance(value, list):
+                values = value
+            elif isinstance(value, str):
+                values = [value]
+                if is_multiple:
+                    params[key] = values
+            else:
+                issues.append(f'"{key}" must be a URL string'
+                              + (' or an array of URL strings' if is_multiple else ''))
+                continue
+            if not is_multiple and len(values) > 1:
+                issues.append(f'"{key}" accepts a single file, got {len(values)}')
+            max_files = file_slot.get('max')
+            if max_files is not None and len(values) > max_files:
+                issues.append(f'"{key}" accepts at most {max_files} file(s), got {len(values)}')
+            if any(not isinstance(item, str) or not url_re.match(item) for item in values):
+                issues.append(f'"{key}" entries must be public http(s) URLs or data: URLs')
             continue
         if contract.get('type') == 'string' and not isinstance(value, str):
             issues.append(f'"{key}" must be a string')

@@ -396,10 +396,41 @@ async function getModelEntry(model, auth = null) {
 function validateCatalogParams(entry, params) {
     const issues = [];
     const contracts = entry?.params || {};
+    const fileSlots = entry?.inputFiles || {};
     for (const [key, value] of Object.entries(params)) {
         const contract = contracts[key];
-        if (!contract) {
+        const fileSlot = fileSlots[key];
+        if (!contract && !fileSlot) {
             issues.push(`unknown param "${key}"`);
+            continue;
+        }
+        if (fileSlot) {
+            // Input-file slot (e.g. first_frame_url, reference_image_urls): values are
+            // public http(s) URLs or base64 data URLs. Multiple-file slots take an array
+            // (a single bare URL is normalized to a one-element array for submission).
+            const isMultiple = fileSlot.multiple === true;
+            let values;
+            if (Array.isArray(value)) {
+                values = value;
+            } else if (typeof value === 'string') {
+                values = [value];
+                if (isMultiple) params[key] = values;
+            } else {
+                issues.push(`"${key}" must be a URL string${isMultiple ? ' or an array of URL strings' : ''}`);
+                continue;
+            }
+            if (!isMultiple && values.length > 1) {
+                issues.push(`"${key}" accepts a single file, got ${values.length}`);
+            }
+            if (fileSlot.max !== undefined && values.length > fileSlot.max) {
+                issues.push(`"${key}" accepts at most ${fileSlot.max} file(s), got ${values.length}`);
+            }
+            for (const item of values) {
+                if (typeof item !== 'string' || !/^(https?:\/\/|data:)/i.test(item)) {
+                    issues.push(`"${key}" entries must be public http(s) URLs or data: URLs`);
+                    break;
+                }
+            }
             continue;
         }
         if (contract.type === 'string' && typeof value !== 'string') issues.push(`"${key}" must be a string`);
