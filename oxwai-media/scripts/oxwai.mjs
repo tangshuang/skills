@@ -31,12 +31,15 @@ const GEN_TIMEOUT = 600_000; // ms — sync generation can take tens of seconds 
 
 const USAGE = `Usage:
   node oxwai.mjs models [--type <media|video|image|tts|...>] [--json]
-      List available models from the media catalog. Default prints one model
-      id per line (with type=, series=, an "eco" marker for -eco models, and
-      the cost range); --json prints the full catalog (params contract /
-      modes / limits / cost per model). --type filters by the model type
-      (video / image / tts / music / sound / asr / tool / digital_human);
-      omit it (or media) for the whole media catalog.
+      List available models from the media catalog — served as the agent
+      projection (client=agent: pricing tables and UI copy stripped, desc
+      monolingual, no series grouping). Default prints one model id per line
+      (with type=, an "eco" marker for -eco models, and the cost range);
+      --json prints the compact projection JSON (params contract / modes /
+      limits / cost per model). --type filters by the model type (video /
+      image / tts / music / sound / asr / tool / digital_human); omit it
+      (or media) for the whole media catalog. Pricing is not in the
+      projection — quote with 'estimate'.
 
   node oxwai.mjs estimate -m <model>[,<model>...] [-p key=value]... [--params-json <json>]
                           [--max-credits <n>] [--json]
@@ -375,7 +378,10 @@ function fail(err) {
 
 async function fetchCatalog(auth = null, type = 'media') {
     if (auth) {
-        const json = await request({ path: `/api/v1/models?type=${encodeURIComponent(type)}`, auth });
+        // client=agent: compact projection (LLM context-sensitive) — pricing tables
+        // (ecoChain / costDetail) stripped, UI copy keys dropped, desc monolingual,
+        // no top-level series. Pricing goes through `estimate` instead.
+        const json = await request({ path: `/api/v1/models?type=${encodeURIComponent(type)}&client=agent`, auth });
         if (!(json?.object === 'list' && Array.isArray(json?.data))) return json;
         process.stderr.write('note: this server does not support ?type=media yet (returned the OpenAI chat list); using the public catalog\n');
     }
@@ -386,6 +392,46 @@ function catalogItems(json) {
     return ['models', 'media', 'llm', 'chat']
         .map((key) => json?.[key])
         .find(Array.isArray) || (Array.isArray(json) ? json : null);
+}
+
+/* ---------------- agent projection (client=agent twin) ---------------- */
+
+/** tagged multilingual string → first language segment (plain strings pass through). */
+function firstTaggedSegment(text) {
+    const raw = String(text || '');
+    const m = /^<(?:zh-CN|zh-HK|en-US)>([\s\S]*?)<\/(?:zh-CN|zh-HK|en-US)>/.exec(raw);
+    return m ? m[1].trim() : raw;
+}
+
+const AGENT_MODEL_KEYS = ['id', 'type', 'name', 'description', 'vendor', 'taskBased', 'cancellable', 'userLevel', 'releasedAt', 'capability', 'limits', 'cost', 'recommend', 'referencePromptFormat', 'audio', 'voiceClone'];
+const AGENT_PARAM_KEYS = ['type', 'required', 'default', 'enum', 'available', 'min', 'max', 'values', 'durationByResolution', 'desc'];
+const AGENT_INPUT_FILE_KEYS = ['type', 'multiple', 'max', 'min', 'required', 'accept'];
+const AGENT_MODE_KEYS = ['key', 'fileFields', 'required', 'disabledFields', 'counts', 'durationFollows'];
+
+/**
+ * Local twin of the server's client=agent projection, applied to the key-less
+ * public catalog (which is not compacted): same key whitelists (pricing tables
+ * and UI copy keys dropped, desc monolingual) so both paths yield the same shape.
+ */
+function compactModelForAgent(model) {
+    if (!model || typeof model !== 'object') return model;
+    const pick = (spec, keys) => {
+        const kept = {};
+        for (const key of keys) {
+            if (key === 'desc' || key === 'description') {
+                const text = spec?.[key];
+                if (typeof text === 'string' && text) kept[key] = firstTaggedSegment(text);
+            } else if (spec?.[key] !== undefined) {
+                kept[key] = spec[key];
+            }
+        }
+        return kept;
+    };
+    const out = pick(model, AGENT_MODEL_KEYS);
+    out.params = Object.fromEntries(Object.entries(model.params || {}).map(([key, spec]) => [key, pick(spec, AGENT_PARAM_KEYS)]));
+    out.inputFiles = Object.fromEntries(Object.entries(model.inputFiles || {}).map(([key, spec]) => [key, pick(spec, AGENT_INPUT_FILE_KEYS)]));
+    out.modes = (Array.isArray(model.modes) ? model.modes : []).map((mode) => pick(mode, AGENT_MODE_KEYS));
+    return out;
 }
 
 function unwrapCatalog(json) {
@@ -508,7 +554,11 @@ function printDryRun(command, entry, params, maxCredits) {
     const duration = Number(merged.duration);
     const est = estimateCost(entry, merged, Number.isFinite(duration) ? duration : null);
     log(`[dry-run] no billable API call was made; model=${entry.id} taskBased=${entry.taskBased}`);
-    log(`[dry-run] estimated cost: ${formatEstimate(est)}`);
+    if (est.min === null || est.min === undefined) {
+        log(`[dry-run] cost: unknown from the compact catalog — run \`estimate -m ${entry.id} ...\` for the server-side pre-hold figure`);
+    } else {
+        log(`[dry-run] estimated cost: ${formatEstimate(est)} (catalog range; run \`estimate -m ${entry.id} ...\` for the exact pre-hold figure)`);
+    }
     if (maxCredits !== undefined) {
         log(`[dry-run] max_credits=${maxCredits} (eco cost ceiling — channels above it are excluded)`);
     }
@@ -841,17 +891,23 @@ async function cmdEstimate(flags) {
 }
 
 async function cmdModels(flags) {
-    // With a key, use the authenticated v1 media catalog; without one, the public catalog.
-    // --type <t> (video / image / tts / ...): with a key the server filters; without one
-    // (public catalog, unfiltered) apply the same filter locally — idempotent either way.
+    // With a key, use the authenticated v1 media catalog (already client=agent compacted
+    // and type-filtered server-side); without one, the public catalog — apply the same
+    // compaction and type filter locally so both paths yield the same shape.
     const apiKey = (process.env.OXWAI_MEDIA_API_KEY || '').trim();
     const typeFilter = String(flags.get('type')?.[0] || '').trim();
     const json = unwrapCatalog(await fetchCatalog(apiKey, typeFilter || 'media'));
-    if (typeFilter && json && typeof json === 'object' && Array.isArray(json.models)) {
-        json.models = json.models.filter((item) => item?.type === typeFilter);
+    if (!apiKey && json && typeof json === 'object') {
+        if (Array.isArray(json.models)) {
+            json.models = json.models
+                .filter((item) => !typeFilter || item?.type === typeFilter)
+                .map(compactModelForAgent);
+        }
+        delete json.series;
     }
     if (flags.has('json')) {
-        log(JSON.stringify(json, null, 2));
+        // compact single-line JSON — LLM-consumable, far fewer tokens than pretty-print
+        log(JSON.stringify(json));
         return;
     }
     const list = ['models', 'media', 'llm', 'chat']

@@ -475,14 +475,63 @@ def unwrap_envelope(payload):
 
 def fetch_catalog(auth=None, type_='media'):
     if auth:
-        # type 值为字母数字（media/video/image/…），无需 URL 编码
-        payload = request(f'/api/v1/models?type={type_}', auth=auth, timeout=30)
+        # type 值为字母数字（media/video/image/…），无需 URL 编码。
+        # client=agent：压缩投影（LLM 上下文敏感）——剔除询价表（ecoChain / costDetail）
+        # 与 UI 文案键、desc 单语化、不输出 series；询价走 estimate 命令。
+        payload = request(f'/api/v1/models?type={type_}&client=agent', auth=auth, timeout=30)
         if not (isinstance(payload, dict) and payload.get('object') == 'list'
                 and isinstance(payload.get('data'), list)):
             return payload
         sys.stderr.write('note: this server does not support ?type=media yet '
                          '(returned the OpenAI chat list); using the public catalog\n')
     return request('/api/store/models', timeout=30)
+
+
+# ---------------- agent projection (client=agent twin) ----------------
+
+AGENT_MODEL_KEYS = ('id', 'type', 'name', 'description', 'vendor', 'taskBased', 'cancellable',
+                    'userLevel', 'releasedAt', 'capability', 'limits', 'cost', 'recommend',
+                    'referencePromptFormat', 'audio', 'voiceClone')
+AGENT_PARAM_KEYS = ('type', 'required', 'default', 'enum', 'available', 'min', 'max',
+                    'values', 'durationByResolution', 'desc')
+AGENT_INPUT_FILE_KEYS = ('type', 'multiple', 'max', 'min', 'required', 'accept')
+AGENT_MODE_KEYS = ('key', 'fileFields', 'required', 'disabledFields', 'counts', 'durationFollows')
+
+
+def first_tagged_segment(text):
+    """tagged multilingual string → first language segment (plain strings pass through)."""
+    raw = str(text or '')
+    match = re.match(r'^<(?:zh-CN|zh-HK|en-US)>([\s\S]*?)</(?:zh-CN|zh-HK|en-US)>', raw)
+    return match.group(1).strip() if match else raw
+
+
+def _agent_pick(spec, keys):
+    """Whitelist projection; desc / description are kept monolingual."""
+    kept = {}
+    if not isinstance(spec, dict):
+        return kept
+    for key in keys:
+        if key in ('desc', 'description'):
+            text = spec.get(key)
+            if isinstance(text, str) and text:
+                kept[key] = first_tagged_segment(text)
+        elif spec.get(key) is not None:
+            kept[key] = spec[key]
+    return kept
+
+
+def compact_model_for_agent(model):
+    """Local twin of the server's client=agent projection (key-less public catalog)."""
+    if not isinstance(model, dict):
+        return model
+    out = _agent_pick(model, AGENT_MODEL_KEYS)
+    out['params'] = {key: _agent_pick(spec, AGENT_PARAM_KEYS)
+                     for key, spec in (model.get('params') or {}).items()}
+    out['inputFiles'] = {key: _agent_pick(spec, AGENT_INPUT_FILE_KEYS)
+                         for key, spec in (model.get('inputFiles') or {}).items()}
+    out['modes'] = [_agent_pick(mode, AGENT_MODE_KEYS)
+                    for mode in (model.get('modes') or []) if isinstance(mode, dict)]
+    return out
 
 
 def get_model_entry(model, auth=None):
@@ -596,7 +645,12 @@ def print_dry_run(command, entry, params, max_credits=None):
     duration = merged.get('duration') if isinstance(merged.get('duration'), (int, float)) else None
     est = estimate_cost(entry, merged, duration)
     log(f'[dry-run] no billable API call was made; model={entry["id"]} taskBased={entry.get("taskBased")}')
-    log(f'[dry-run] estimated cost: {format_estimate(est)}')
+    if est['min'] is None:
+        log(f'[dry-run] cost: unknown from the compact catalog — run `estimate -m {entry["id"]} ...` '
+            'for the server-side pre-hold figure')
+    else:
+        log(f'[dry-run] estimated cost: {format_estimate(est)} (catalog range; '
+            f'run `estimate -m {entry["id"]} ...` for the exact pre-hold figure)')
     if max_credits is not None:
         log(f'[dry-run] max_credits={max_credits} (eco cost ceiling — channels above it are excluded)')
     payload = {'command': command, 'model': entry['id'], 'params': redact_params(params)}
@@ -716,17 +770,24 @@ def cmd_estimate(args):
 
 
 def cmd_models(args):
-    # With a key, use the authenticated v1 media catalog; without one, the public catalog.
-    # --type <t>: with a key the server filters; without one (public catalog, unfiltered)
-    # apply the same filter locally — idempotent either way.
+    # With a key, the authenticated v1 catalog (already client=agent compacted and
+    # type-filtered server-side); without one, the public catalog — apply the same
+    # compaction and type filter locally so both paths yield the same shape.
     key = os.environ.get('OXWAI_MEDIA_API_KEY', '').strip()
     type_filter = str(getattr(args, 'type', '') or '').strip()
     payload = unwrap_envelope(fetch_catalog(key, type_filter or 'media'))
-    if type_filter and isinstance(payload, dict) and isinstance(payload.get('models'), list):
-        payload = {**payload, 'models': [m for m in payload['models']
-                                         if isinstance(m, dict) and m.get('type') == type_filter]}
+    if not key and isinstance(payload, dict):
+        models = payload.get('models')
+        if isinstance(models, list):
+            payload = {**payload, 'models': [
+                compact_model_for_agent(m)
+                for m in models
+                if isinstance(m, dict) and (not type_filter or m.get('type') == type_filter)
+            ]}
+        payload.pop('series', None)
     if args.json:
-        log(json.dumps(payload, ensure_ascii=False, indent=2))
+        # compact single-line JSON — LLM-consumable, far fewer tokens than pretty-print
+        log(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
         return
     items = next(
         (payload[key] for key in ('models', 'media', 'llm', 'chat')
@@ -854,7 +915,7 @@ def build_parser():
 
     p_models = sub.add_parser('models', help='list models from the media catalog '
                                               '(filter by --type when given)')
-    p_models.add_argument('--json', action='store_true', help='print the full catalog JSON')
+    p_models.add_argument('--json', action='store_true', help='print the agent projection catalog JSON (compact, single line)')
     p_models.add_argument('--type', default=None,
                        help='filter by model type: video / image / tts / music / sound / asr / '
                             'tool / digital_human (omit or "media" for the whole media catalog)')

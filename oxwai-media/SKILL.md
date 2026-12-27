@@ -1,149 +1,169 @@
 ---
 name: oxwai-media
-description: Generate AI media — images, videos, TTS voiceovers, music, sound effects — through the Oxwai open API with a single API key. Use when the user asks to generate/create/edit an image, create/animate a video (text-to-video, image-to-video), synthesize speech or a soundtrack, or explicitly mentions Oxwai. Triggers on "生成图片", "画一张", "文生视频", "图生视频", "生成视频", "配音", "配乐", "音效", "generate an image", "make a video", "text to video", "image to video", "text to speech", "generate music", or any AI media generation request, even when no model is named. Also covers picking/recommending a model for a generation and estimating its credit cost ("用哪个模型", "推荐个模型", "更便宜的方案", "eco", "estimate cost"). Kling/可灵 anime-combat fight videos ("可灵", "kling", "kling 4.5", "动漫打斗", "动画打斗", "二次元打斗", "作画", "二创视频", "anime fight", "anime combat", "sakuga") route to the specialized flow in references/kling-anime-combat.md — prompt compile plus eco-first kling-4.5 model resolution. Chinese colossal-aesthetic still images ("中式巨物", "巨物美学", "白玉京", "天宫", "云上宫阙", "悬空宫城", "巨构", "奇观", "中式赛博", "colossal", "megalophobia", "megastructure", xianxia heavens, poetry-to-scene) route to references/chinese-colossal-image.md — wonder-pattern prompt compile on any image model the user picks from the catalog. Facial performance control in videos ("微表情", "表情控制", "面部表演", "眼神戏", "口型", "唇形同步", "强颜欢笑", "假笑", "塑料脸", "表情僵硬", "micro-expression", "facial expression", "lip sync", "stiff face") routes to references/micro-expression-video.md — muscle-directive + frame-timing expression blocks on any video model the user picks.
+description: Generate AI media through the Oxwai open API with a single API key — images (text- and image-to-image), videos (text- and image-to-video), TTS voiceovers, music, and sound effects, billed in credits. Use whenever the user asks to generate or edit an image, create or animate a video, synthesize speech or a soundtrack, even when no model is named, and also to pick a model or quote the credit cost. Triggers include 生成图片, 画一张, 文生视频, 图生视频, 生成视频, 配音, 配乐, 音效, 用哪个模型, 更便宜的方案, generate an image, make a video, text to video, image to video, text to speech, generate music, estimate cost. Specialized flows with their own reference — Kling anime-combat video (可灵打斗, kling, 动漫打斗, 动画打斗, 二次元打斗, 作画, anime fight, anime combat, sakuga), Chinese colossal-aesthetic image (中式巨物, 巨物美学, 白玉京, 天宫, 奇观, 巨构, colossal, megastructure, megalophobia), and facial micro-expression video (微表情, 表情控制, 口型, 唇形同步, 强颜欢笑, 假笑, 表情僵硬, micro-expression, facial expression, lip sync, stiff face, fake smile).
 ---
 
 # Oxwai Media
 
 One API key, all media generation: images (text-to-image, image-to-image), video (text-to-video, image-to-video, async task-based), TTS, music, and sound effects. Usage-based billing in credits. Nothing is stored server-side — outputs are downloaded to local files immediately.
 
+## Language — hard constraint
+
+**Reply in the user's language.** The language the user opens the conversation in is the language of everything the agent says to them — replies, questions, option lists, confirmations, error explanations. A user who writes English must never be handed a Chinese menu, and a user who writes Chinese must never be handed an English one; if the user switches language, follow them. A question the user cannot read is not a question.
+
+Everything in this skill is written in English as the canonical wording — templates, the ask-round blocks, suggested prompts. **Render it into the user's language before sending; never paste the English wording at a non-English user.** Three things keep their exact form: identifiers (model ids, param values, CLI commands), the trigger keywords used for routing, and the specialized terms a flow pins to Chinese characters (斗栱 / 颧大肌).
+
 ## Prerequisites
 
-- `OXWAI_MEDIA_API_KEY` env var — create one in the Oxwai console; it starts with `ak_`.
-  If it is not set, ask the user for it and explain how to export it. Do NOT proceed without it.
-  Persist it so the non-interactive shells spawned by agent tool calls can see it:
-  - macOS/Linux: put the `export` line in `~/.zshenv`, not `~/.zshrc` — zsh reads `.zshenv` on every
-    invocation, including non-interactive shells, while `.zshrc` is only read by interactive terminals
-    (bash: use `~/.bashrc` / `~/.profile`).
-  - Windows: persist with `setx OXWAI_MEDIA_API_KEY ak_xxx` — a user-level env var visible to NEW
-    processes only, so restart the terminal/Claude Code afterwards. For the current session only:
-    PowerShell `$env:OXWAI_MEDIA_API_KEY = 'ak_xxx'` / cmd `set OXWAI_MEDIA_API_KEY=ak_xxx`.
+- `OXWAI_MEDIA_API_KEY` env var — create one in the Oxwai console; it starts with `ak_`. If it is not set, ask the user for it and explain how to export it. Do NOT proceed without it. Persist it so the non-interactive shells spawned by agent tool calls can see it:
+  - macOS/Linux: put the `export` line in `~/.zshenv`, not `~/.zshrc` — zsh reads `.zshenv` on every invocation, including non-interactive shells, while `.zshrc` is only read by interactive terminals (bash: use `~/.bashrc` / `~/.profile`).
+  - Windows: persist with `setx OXWAI_MEDIA_API_KEY ak_xxx` — a user-level env var visible to NEW processes only, so restart the terminal/Claude Code afterwards. For the current session only: PowerShell `$env:OXWAI_MEDIA_API_KEY = 'ak_xxx'` / cmd `set OXWAI_MEDIA_API_KEY=ak_xxx`.
 - `OXWAI_MEDIA_API_BASE` env var (optional) — service base URL; defaults to `https://www.oxwai.com`. If the user (or the integration docs) provides a different address, it must be set explicitly in the environment; persist it alongside the key (same file on macOS/Linux, `setx OXWAI_MEDIA_API_BASE ...` on Windows).
 
 ## Pick a runner (once, at the start)
 
-The skill ships three runners with the same core commands and output format. Node and Python also support `estimate` (cost estimates) and perform paid-call preflight with `--dry-run`; the POSIX sh + curl fallback is degraded. Detect what the machine has, use that one for the whole session:
+The skill ships three runners with the same core commands and output format. Node and Python also support `estimate` (cost quotes) and paid-call preflight with `--dry-run`; the POSIX sh + curl fallback is degraded. Detect what the machine has, use that one for the whole session:
 
 1. Node.js >= 18 → `node scripts/oxwai.mjs ...` (identical command on every platform, including Windows)
 2. Python >= 3.8 → `python3 scripts/oxwai.py ...` on macOS/Linux; on Windows `python3` usually does not exist → `python scripts/oxwai.py ...` (or `py scripts/oxwai.py ...` via the py launcher)
-3. Neither, but POSIX sh + curl exist → `sh scripts/oxwai.sh ...` — degraded fallback: **no `-p` flag** (pass the full params object via `--params-json '<json>'`), **no `estimate` / `--dry-run` preflight**, grep-level JSON parsing, non-base64 data-URL outputs unsupported. On Windows this needs Git Bash or WSL; only use it when 1/2 are unavailable.
+3. Neither, but POSIX sh + curl exist → `sh scripts/oxwai.sh ...` — degraded: **no `-p` flag** (pass the full params object via `--params-json '<json>'`), **no `estimate` / `--dry-run` preflight**, grep-level JSON parsing, non-base64 data-URL outputs unsupported. On Windows this needs Git Bash or WSL.
 
 Detection: run `command -v node || command -v python3` — first hit wins; if neither exists, use the sh runner (verify `command -v curl`). On Windows the same probe works inside Git Bash but check `python` instead of `python3`; in PowerShell use `Get-Command node,python,py -ErrorAction SilentlyContinue` (cmd: `where.exe node` etc.).
 
 All examples below use the node runner — substitute the runner you picked. Windows quoting note: in cmd/PowerShell, quote `-p` values with double quotes — bash-style single quotes are not quotes there; when agent tool calls run through Git Bash, the examples work as-is.
 
-## Workflow
+## Interaction protocol — list and quote first, generate only on command
 
-0. **Check saved defaults.** If `~/.oxwai-media/preferences.json` (Windows: `%USERPROFILE%\.oxwai-media\preferences.json`) exists and holds a confirmed default for this media family, verify the model id is still in the live catalog, then use it without asking — say so in one line — and skip step 1's selection discussion. If the saved id is gone from the catalog, say so and continue with step 1. File format and rules: [references/model-selection.md](references/model-selection.md).
-1. **Choose the model — cost-aware.** Run `node scripts/oxwai.mjs models` for the quick list (it prints `type=`, `series=`, an `eco` marker, and the cost range). For an unfamiliar model id, run `node scripts/oxwai.mjs models --json` and read that model's entry: its `params` object IS the parameter contract, and it also carries modes, limits, and cost.
-   - **User named a model:** resolve the exact id. If a `-eco` twin exists in the catalog, never pick silently — run **one** `estimate -m <id>,<id>-eco` call at the planned resolution/duration (a single request prices both) and show the two estimated costs side by side (always labeled 预估/estimate: eco pricing is dynamic), explain the trade-off in one line, and let the user choose.
-   - **No model named — 询价 (quote) round; listing the options is the default.** Infer the family and required capabilities from the request and the catalog (`capability` flags, `modes`, `description` positioning, cost). Whenever **two or more models are viable, list them for the user and let them pick** — never appoint one as the pick and demote the rest to footnotes. Shortlist up to three candidates, price them **in one batched `estimate -m a,b,c` call** (the output array aligns with the -m order; a model that cannot be priced under the current params returns `{model, error}` without blocking the others — that error is exactly what submitting that model would hit), then present a numbered quote list — recommendation first, each entry model + 预估 cost (plus `max_cost` for eco) + one-line reason — and ask the user to choose. In the same round invite a spend ceiling: 「需要设积分上限吗？」 (yes + eco pick → `--max-credits <n>`; never invent a cap the user did not give). Skip the menu only on explicit delegation ("你定" / "随便" / "直接生成" / "挑最便宜最快的就好") or a single viable model (direct-confirm question below) — a small estimate or "快点" is **not** delegation. Full procedure: [references/model-selection.md](references/model-selection.md).
-   - **Exactly one usable model → confirm, don't menu.** When capability filtering leaves a single candidate — including a user-named model with no `-eco` twin — never present an options menu. Price it with `estimate`, then ask **one direct question**: 「是否使用 `<model>` 生成？预估 ≈N 积分」(in the user's language; for eco models include the `max_cost` worst case) and proceed on confirmation. Fold it into the prompt-gate round (step 2) when that round is still open so the user answers everything at once. A menu of one is an interrogation, not a choice.
-   - **Default params — stated in the ask round, overridable there.** Unless the request or the user says otherwise, plan: **image `aspect_ratio=9:16` + resolution 1K**, **video `aspect_ratio=16:9` + resolution 480p**. Map them onto the chosen entry's actual param names/enums from the catalog (`resolution="1K"` where that enum exists, otherwise the closest 9:16 `size`; video `resolution="480p"` or the entry's sub-1080p tier). Price the `estimate` at these defaults, list them in the same ask round as the model/cost question (「默认图 9:16 1K、视频 16:9 480p，要调比例或分辨率吗？」), and adopt whatever the user answers — ratio and resolution are chosen in that one round, never silently. Explicit user values, and a specialized flow's own param plan, always win over these defaults.
-   - **Report the price before generating.** Whenever the estimate is ≳50 credits or the user shows any cost sensitivity, report the pre-hold figure (`estimated_cost` — for task-based models this is exactly what gets frozen on submit) and let the user confirm the model. For eco models also mention the worst case (`max_cost` across the fallback chain). Budget statements like "不要超过 100 积分" translate into `--max-credits 100` (see "Eco cost ceiling" below).
-   - After the user makes an explicit choice among options, ask **once** whether to save it as the default for that family ("以后这类生成都默认用这个方案吗？"); if yes, write the preferences file. Never re-ask a family recorded as declined.
-2. **Prompt gate.** Before building params, classify the user's prompt for the chosen model: concrete and executable → proceed; conceptual/vague → propose one concrete rewrite (user's language, the model's prompt style and char limits, plus the param defaults you intend to submit) and confirm in a single round — fold the model/cost question of step 1 into the same turn when it is still open. Never rewrite TTS wording silently; honor "直接生成" by skipping the gate. Rubric and rewrite patterns: [references/prompt-gate.md](references/prompt-gate.md).
-3. **Choose sync vs async by the `taskBased` field.** In the catalog JSON every model entry carries `taskBased`: `true` → use `task` (returns a task id; the CLI polls to completion and downloads for you), `false` → use `gen` (returns results in one call). Do NOT guess by model type — the catalog mixes both (e.g. many image models are task-based).
-4. **Build and validate params.** Pass each engine param with repeatable `-p key=value` (values auto-parse as JSON) or one `--params-json '<json>'`. Reference images / audio inputs must be **public URLs or base64 data URLs** — if the user provides a local file, read it, base64-encode it, and pass a data URL (keep it reasonable in size). Base64 encoders per platform: macOS/BSD `base64 <file> | tr -d '\n'`, GNU/Linux/Git Bash `base64 -w0 <file>`, Windows PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>'))`. The input-slot keys (e.g. `image_urls`) come from the model entry's `inputFiles` field in the catalog. With Node or Python, run the same `gen`/`task` command with `--dry-run` first; it reads the catalog and rejects unknown parameters, wrong enums/ranges, or the wrong sync/async command **without a billable call**, and prints a params-aware cost estimate. Add `--max-prompt-chars <n>` only when a cap is declared in the catalog's `params.prompt.desc` or proven **in this session** (user-reported 400, service doc) — never from memory of a past incident, and never preemptively: keep the prompt at full detail unless a preflight or a real rejection actually enforces a cap.
-5. **Generate, then deliver.** Remove `--dry-run` and call the CLI once. It downloads every output to the output dir (default `./oxwai-outputs/`, override with `-o`) and prints each local file path plus the credits cost. Show the user the local paths (and the cost); embed/preview the files when the environment supports it. For eco models, note the settled cost against the earlier estimate when they differ.
+Three phases shape every request: **collect silently** → **list and quote** (the default deliverable: models, params, estimates) → **execute**. Only the last one spends credits, so it never starts on the agent's own inference — see The generation gate.
 
-## Specialized flow: Kling 4.5 anime-combat (可灵动漫打斗)
+### Phase 1 — Collect (no questions)
 
-When the request is an anime-style fight/combat video on Kling — triggers: 可灵/Kling/kling 4.5 combined with 动漫打斗/动画打斗/动画对决/二次元打斗/作画/anime fight/anime combat/sakuga, or any fan-made (二创) combat video, with or without the model named — do **not** improvise from the generic prompt patterns. Read [references/kling-anime-combat.md](references/kling-anime-combat.md) first and follow it end to end:
+Never ask the user for something the request, the saved preferences, the catalog, or the defaults table already answers.
 
-1. **Model resolution + quote stage (询价), eco first.** Fuzzy-match the live catalog for kling + 4.5 — ids are inconsistent (`kling-4.5-eco`, `kling-v4.5-preview`, …), never guess from memory. Default to the `-eco` twin (standing preference for this flow) and run one batched `estimate -m <eco>,<preview>` at the planned draft params (a second call at 1080p when quoting the final) — report the eco pick's `estimated_cost` + `max_cost` and mention the twin's fixed price in one line; this replaces step 1's option menu, and the confirmation round below follows the single-candidate rule (「是否使用 kling-4.5-eco …」). No 4.5 in the catalog → take the newest kling-series entry and say so. The two variants differ in reference capability (eco = 1-6 all-round reference images, bound as `@图1`~`@图6` in a Chinese prompt or `@Image1`~`@Image6` in an English one; preview = single first frame), which decides the reference strategy inside the prompt compile.
-2. **Compile the prompt** with the reference's six-step procedure — spec & reference strategy, copyright de-sensitization (zero proper nouns), dry-climate scene anchors, four-act storyboard, the anime-combat direction layer (receiver three-states, sakuga terms, camera discipline), four-segment output with self-check.
-3. **One confirmation round.** Fold everything into the prompt-gate round (step 2): compiled prompt + model + params + both estimates (480p draft ≈ and 1080p final ≈), ask once. "直接生成" / an explicit final-quality ask skips straight to submission.
-4. **Submit via `task` with `--dry-run` first**, then for real. First paid run defaults to a 480p draft (the methodology's own test path); after the user validates the draft, rerun the same prompt at 1080p. On moderation refusals, follow the reference's three-step rejection triage instead of rewording blindly.
+1. **Key.** `OXWAI_MEDIA_API_KEY` missing → ask for it now; the only question allowed before the ask round.
+2. **Saved default.** `~/.oxwai-media/preferences.json` (Windows `%USERPROFILE%\.oxwai-media\`) holds a confirmed plan for this media family → verify the id is still in the catalog, reuse it, say so in one line, and drop the model menu. Id gone → say so and select afresh.
+3. **Catalog.** `models --type <family>` gives the quick list. For each shortlisted model read its contract — `params` (the parameter contract), `capability`, `modes`, `inputFiles`, `limits`, `taskBased` — from `models --json`: the CLI requests the **agent projection** (`client=agent`: pricing tables and UI copy stripped, desc monolingual — ≈10× smaller), so a family dump (video ≈ tens of KB) is readable whole; a full-catalog dump still warrants write-to-file + extract. Pricing is NOT in the projection — quote via `estimate`, never from the catalog. Field reference: [references/models.md](references/models.md).
+4. **Slots.** Take every value the request states (model, style, ratio, resolution, duration, count, reference files, budget …) and fill the rest from the table:
 
-## Specialized flow: Chinese colossal image (中式巨物生图)
+   | Slot | Image | Video | Audio (TTS / music / sound) |
+   |---|---|---|---|
+   | Style | photorealistic photography | photorealistic photography | — |
+   | Aspect ratio | `9:16` | `16:9` | — |
+   | Resolution | `1K` | `480p` | the model default (`sample_rate` / `bitrate` where present) |
+   | Duration | — | the model's `duration` default | the model default; TTS follows its text |
+   | Count | **1** | **1** | **1** |
+   | Budget ceiling | none | none | none — only when the user gives one |
 
-When the request is a Chinese colossal-aesthetic still image — triggers: 中式巨物 / 巨物美学 / 白玉京 / 天宫 / 仙宫 / 云上宫阙 / 悬空宫城 / 巨构 / 奇观 / 中式赛博 / colossal / megalophobia / megastructure, a xianxia-heaven brief, a poem to turn into a scene, or a reference image to translate into the Chinese colossal style — read [references/chinese-colossal-image.md](references/chinese-colossal-image.md) first and follow it end to end:
+   Map the values onto each model's real param names and enums (`resolution="1K"` or `"1k"`, the closest `size`, …). Where a model offers no 480p tier, plan its lowest tier instead and flag it. **Pass the values explicitly in `estimate` and in the submission** — an omitted param falls back to the model's own catalog default, which differs (`aspect_ratio=16:9`, `720p`). Explicit user values and a specialized flow's own param plan always win.
 
-1. **Model selection is fully open — no default model.** Pull `models --type image` and let the user pick; when nothing is named, recommend per the standard procedure ([references/model-selection.md](references/model-selection.md)): capability fit + one batched quote, at most three options; a single survivor gets the direct confirm question, not a menu. The user's pick always wins. One adaptation gate: the methodology compiles long paragraph prompts (250-350 CJK chars), so read the chosen entry's `params.prompt.desc` cap and compress into it — a genuinely smaller **catalog** cap is a mismatch worth flagging (hard compression to a sparse sketch, or a roomier model — the user decides); with no declared cap, compile at full length and never compress from a remembered incident (see Important rules).
-2. **Compile** with the reference's procedure — pick a wonder archetype, write the one-second impossible relation, fill the seven scene genes, attach the scale-evidence chain (monumental operators for far-field, ambience operators for near-field), pass the three purity gates, output three prompt groups (dense / balanced / sparse × complementary cameras). Specialized architectural terms stay in Chinese characters in both language versions (斗栱 / 庑殿 / 鸱吻 …).
-3. **Quote stage + one confirmation round** (folds into the prompt gate): three groups + chosen model + per-image and ×3 quotes + aspect ratios; ask once whether to generate all three or a subset.
-4. **Submit via `--dry-run` first** — `gen` for sync entries, `task` for task-based ones (trust the `taskBased` field, e.g. minimax-h3-image) — one call per image. On drift (miniature / cyber / European pastiche), diagnose via the reference's failure table and regenerate only the failed group.
+   **Style is photorealistic photography by default.** Write image and video prompts as a real scene shot on a camera — real materials and skin texture, natural light and shadow, true-to-life color, photographic depth of field — and say so in the prompt in plain terms ("photorealistic photograph, shot on a full-frame camera, natural light" / 写实摄影). No illustration, anime, 3D render, painting, or neon-CG look unless (a) the user explicitly names another art style for this request, or (b) a specialized flow pins its own style — the Kling anime-combat flow is always animation.
 
-## Specialized flow: micro-expression video (微表情视频)
+   **Count is 1 — always.** An image, a video, and an audio clip are each generated **one at a time**: never a batch, a grid, or a series in one call, and never several calls in a row, unless the user explicitly asks for more — a specific number, or a list of distinct items ("one per character"). A vague plural ("some", "a few", 几张) is not a request for more: plan 1 and ask for the exact number in ⑤. Leave every multi-output param at a single output (`n=1`; never switch on `sequential_image_generation` / `max_images`).
+5. **Shortlist.** Capability filter → at most three viable models (heuristics: [references/model-selection.md](references/model-selection.md)).
+6. **Quote.** One batched `estimate -m a,b,c` at the planned params — free, server-side, pre-hold caliber. Eco prices are dynamic, so every figure is an estimate.
+7. **Prompt — one, in a code block.** Deliver a single prompt, composed to fit the planned ratio (the default when the user gives none), in a fenced code block the user can copy verbatim; variants only on explicit request. Concrete and executable → use as written. Conceptual → draft one concrete rewrite (rubric and per-family patterns: [references/prompt-gate.md](references/prompt-gate.md)). A specialized flow compiles per its reference. Never rewrite TTS wording silently.
 
-When the request is facial performance control in an AI video — triggers: 微表情 / 表情控制 / 面部表演 / 眼神戏 / 口型 / 唇形同步 / 强颜欢笑 / 假笑 / 塑料脸 / 表情僵硬 / 蜡像感 / micro-expression / facial expression / lip sync / stiff face / fake smile / plastic face — or the user complains the output's face looks stiff, fake, or formulaic — read [references/micro-expression-video.md](references/micro-expression-video.md) first and follow it end to end:
+### Phase 2 — List and quote (the default deliverable)
 
-1. **Model selection is fully open — no default model.** The compiled expression block is engine-agnostic and embeds into any video model's prompt. Pull `models --type video` and let the user pick; when nothing is named, recommend per the standard procedure (capability fit — reference-image support matters when a face/identity reference is given — one batched quote, at most three options; single survivor → the direct confirm question). The user's pick always wins.
-2. **Compile** with the reference's nine-step procedure — three-layer emotion stacking (L1 底色 / L2 情境 / L3 社交面具 with stated contradictions), muscle-region directives (Chinese muscle names + 0-10 intensity + onset-end), the eye-gaze layer as the aliveness switch, ≥3 asymmetry/imperfection items, the breathing & aliveness layer, the speech stack with per-clause lip shapes when dialogue exists, and frame-level timing whose segments sum to the submitted duration and whose final segment keeps natural micro-motion.
-3. **Quote stage + one confirmation round** (folds into the prompt gate): compiled block + chosen model + params + estimate; ask once. Defaults when the input is ultra-rough: no dialogue, 5 s, 16:9, 480p, chest-up close-up, camera locked static, realistic-scale imperfections — disclose filled defaults in one line and let the user swap any of them in that round.
-4. **Submit via `task --dry-run` first**, then for real (face reference via the entry's inputFiles slot when given). The block's internal timeline must match the `duration` param. On a stiff/plastic result, audit against the reference's self-check (missing asymmetry, zeroed breathing, over-intense direct translation, frozen ending), fix the specific gap, and regenerate.
+Whether the request is a generation brief or only a question about models and cost, the turn ends here, with the listing. Send one message — the ask round — **in the user's language** (Language — hard constraint) — and drop the parts a case does not need:
+
+```text
+① Models & quotes (all estimates)            ★ = recommended
+   1. <model>   ≈N credits                   <one-line reason>
+   2. <model>   ≈N credits, worst case ≈M    <reason>        ← eco lines carry the worst case
+② Params: photorealistic · 9:16 · 1K · 1 image   ← the slots; want a different style, ratio or resolution?
+③ Prompt: <the full text in a code block; a compact preview only when very long>
+④ Credit ceiling: set one? blank = no limit  ← an eco pick can be capped with --max-credits
+⑤ Still needed from you: <at most 3 decisive questions, each with its default>
+Reply with your picks — e.g. "1, switch to 16:9, cap 100". Nothing is generated until you start it (see the gate below).
+```
+
+- **Model menu.** Two or more viable models → always list them and let the user pick; never appoint one and demote the rest, whatever the estimate or the user's tone. Exactly one viable model — including a user-named model with no `-eco` twin → no menu: show ②–⑤ with that single plan and its estimate. A named model **with** an `-eco` twin → the two of them are the menu. Only a specialized flow may replace the menu with its own pick (the Kling flow's eco-first rule).
+- **Settle everything now.** The reply should fix model · style · ratio · resolution · duration · count · budget ceiling · prompt changes · the flow's open creative questions. Ask only what cannot be defaulted and changes the result; anything else takes a default and is disclosed in ②. Whatever is left for later costs another round.
+- **Hand-off.** 「你定」/「随便」/"you decide" / "whatever" — 直接生成 included — decides *what* to generate: the agent picks the model and params instead of listing a menu, and states the plan with its estimate in one line. It never decides *whether*: the generation gate below still applies.
+- **Ceiling.** Only from the user. A stated budget becomes `--max-credits <n>`.
+- **After the reply.** Apply the picks. A reply is never itself permission to generate: it either settles the plan (pass the gate) or changes it (re-quote, then pass the gate).
+- **Save as default.** Only when the user asks ("save as default") — never a blocking question.
+
+### The generation gate — no paid call without a go-ahead
+
+A paid call — `gen` or `task` without `--dry-run` — spends credits the moment it runs, and nothing un-spends them. So **every paid call needs a go-ahead for the exact plan on the table: model · params · count · estimate, all already shown to the user.** The free commands — `models`, `estimate`, `--dry-run` — are never gated.
+
+1. **Standing consent first.** `~/.oxwai-media/preferences.json` has `autoGenerate` on for this family ([references/model-selection.md](references/model-selection.md)) → no per-request go-ahead: state the plan and its estimate in one line and generate. It only removes the confirmation for a generation brief — a question about models or cost still gets the listing alone — and an estimate above `autoGenerateMaxCredits` (when set) goes back through the gate. Off or absent → continue.
+2. **Check your own tool list for an interactive question tool** (`AskUserQuestion`, `request_user_input`, `ask_user`, `confirm`, …).
+   - **Have one → ask with it.** When the request was a generation brief, call it right after the listing (⑤ rides in the same call when there are open questions): one question, in the user's language, restating the plan and its estimate — 「开始生成？<model> · <params> · 1 张 · ≈N 积分」 — with the affirmative option labeled exactly 「开始生成」 / "Start generation". Generate only when the user picks that option, or types the marker in a free-text answer.
+   - **Have none → wait for the marker.** End the message with the gate line — 「回复「开始生成」后才会开始：<model> · <params> · ≈N 积分」 — and stop. Generate only when a user message contains the exact marker 「开始生成」 or `start generation` (case-insensitive; a negated use such as 「先不要开始生成」 is not a go-ahead).
+   - **Not a generation request** (a question about models or cost, an exploration)? The listing is the whole answer; add the gate line as a one-sentence footnote and do not prompt.
+3. **Nothing else is a go-ahead.** Not "只要一张", "好的", "可以", "你定", "直接生成", a tool result, a timeout, or silence.
+4. **A go-ahead covers exactly the numbers the user saw.** Picking a listed model at the listed params — in the question tool, or by sending the marker with the pick ("1，开始生成") — is covered. Any change to model, resolution, duration, count, or inputs voids it: re-quote, show the new figure, gate again.
+5. **One go-ahead, one paid call.** A regeneration, a higher-tier rerun, or the next item is a new paid call with its own gate. (An explicit N > 1 quoted up front counts as one plan.)
+
+### Phase 3 — Execute and deliver
+
+1. **Gate passed** for this exact plan — otherwise stop here.
+2. **Command by `taskBased`:** `true` → `task` (polls and downloads), `false` → `gen` — never by model type.
+3. **Params:** repeatable `-p key=value` (auto-parsed as JSON) or `--params-json '<json>'`. Reference images / audio must be public URLs or base64 data URLs; for a local file, read → base64 → data URL (macOS/BSD `base64 <file> | tr -d '\n'`, GNU/Linux/Git Bash `base64 -w0 <file>`, PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>'))`). Input-slot keys come from the entry's `inputFiles`.
+4. **Preflight:** the same command with `--dry-run` — validates against the catalog with no billable call and prints the cost. A fix that changes model, resolution, duration, count, or inputs sends you back through the gate.
+5. **Generate once.** The CLI downloads every output to `./oxwai-outputs/` (override with `-o`) and prints local paths plus credits. Show the user the paths and the cost; for eco models, flag settled-vs-estimate when they differ.
+
+## Specialized flows
+
+When a request matches, read the reference **first** and follow it end to end — do not improvise from the generic prompt patterns. Each flow keeps the interaction protocol above; its reference holds the full procedure.
+
+| Flow | Triggers | What the reference adds |
+|---|---|---|
+| Kling anime-combat → [references/kling-anime-combat.md](references/kling-anime-combat.md) | 可灵 / Kling / kling 4.5 with 动漫打斗 / 动画打斗 / 动画对决 / 二次元打斗 / 作画 / anime fight / anime combat / sakuga; any fan-made (二创) combat video | Kling 4.5 resolved live, eco twin first; fixed animation style; moderation-safe six-step prompt compile; 480p draft, then 1080p final — each run gated |
+| Chinese colossal image → [references/chinese-colossal-image.md](references/chinese-colossal-image.md) | 中式巨物 / 巨物美学 / 白玉京 / 天宫 / 仙宫 / 云上宫阙 / 悬空宫城 / 巨构 / 奇观 / 中式赛博 / colossal / megalophobia / megastructure; a xianxia-heaven / cloud-palace / mythic-beast-borne-city brief, a poem to turn into a scene, a reference image to restyle — or to refine a prompt for one | Model fully open (the user picks); wonder-pattern prompt compile, photorealistic by default; one prompt in a code block (density / camera variants only on request), one image generated |
+| Micro-expression video → [references/micro-expression-video.md](references/micro-expression-video.md) | 微表情 / 表情控制 / 面部表演 / 眼神戏 / 口型 / 唇形同步 / 强颜欢笑 / 假笑 / 塑料脸 / 表情僵硬 / 蜡像感 / micro-expression / facial expression / lip sync / stiff face / fake smile / plastic face; or the user says a face looks stiff or fake | Model fully open (the user picks); muscle-directive + frame-timing expression block; defaults 5 s, photorealistic, no dialogue, static chest-up close-up |
 
 ## Eco cost ceiling (`--max-credits`)
 
-When the user picks an `-eco` model, they can cap the spend in credits. Channels priced above the cap are excluded from execution **and** fallback, and the server pre-hold stays within it — so the generation either runs inside the budget or fails at estimate/submit time instead of billing more than the user accepted.
+For an `-eco` model, `--max-credits <n>` excludes the channels priced above the cap from execution **and** fallback — the run stays inside the budget or fails at estimate/submit time (per-second billing settles on the actual output and may slightly exceed it).
 
-1. **Pre-check the cap** with `estimate -m <eco-model> -p ... --max-credits <n>` — same params you plan to submit. If the response errors (or the chain comes back unusable), the cap is too low for those params: say so, suggest raising it or switching to the standard model.
+1. **Pre-check** with `estimate -m <eco-model> -p ... --max-credits <n>` — the same params you plan to submit. An error (or an unusable chain) means the cap is too low: say so, suggest raising it or switching to the standard model.
 2. **Submit with the cap**: `task -m <eco-model> -p ... --max-credits <n>` (task route only — sync `gen` never runs eco models).
-3. When the user states a budget ("不要超过 100 积分"), translate it to `--max-credits 100` and say so in one line. Never invent a cap the user did not give.
 
 ## Commands
 
 ```bash
-# List models (authenticated /api/v1/models?type=... when OXWAI_MEDIA_API_KEY is set,
-# public catalog otherwise). Quick list marks type=, series=, eco, cost range;
-# --type <video|image|tts|...> filters by model type (omit or "media" for all media
-# models — handy when you only need the video or image shortlist); --json = full
-# catalog incl. per-model params contract.
+# List models. Default: one line per model — type=, eco marker, cost range.
+# --type <video|image|tts|...> filters by family; --json = the agent projection (client=agent:
+# pricing tables / UI copy stripped, desc monolingual) — the params contract without the bulk.
+# Pricing is not in the projection: quote with `estimate`.
 node scripts/oxwai.mjs models [--type <t>] [--json]
 
-# Estimate the credits cost of the planned submission — server-side, same caliber
-# the server pre-holds on submit (eco channel chain, task usage uplift, source-video
-# duration probing). Free read: no billable call, nothing charged. Multiple models
-# comma-separated in one call: the output array aligns with the -m order; a model that
-# cannot be priced returns {model, error} without blocking the others. --max-credits
-# pre-checks the eco ceiling. Without an API key: local approximation from catalog
-# pricing (the output says so).
+# Quote the planned submission — free, server-side, pre-hold caliber; several models in one call
+# (an unpriceable one returns {model, error} without blocking the rest); --max-credits pre-checks the eco ceiling
 node scripts/oxwai.mjs estimate -m <model>[,<model>...] [-p key=value]... [--params-json '<json>'] [--max-credits <n>] [--json]
 
 # Sync generation: images / TTS / music / sound / tools → prints saved file paths + cost
-node scripts/oxwai.mjs gen -m <model> [-p key=value]... [--params-json '<json>'] [-o <dir>]
+node scripts/oxwai.mjs gen -m <model> [-p key=value]... [--params-json '<json>'] [-o <dir>] [--dry-run]
 
-# Async generation: video / digital human → submits, polls, downloads automatically.
-# --max-credits <n> = eco cost ceiling (channels above it excluded from execution and
-# fallback; the pre-hold stays within the ceiling; non-eco models ignore it).
-node scripts/oxwai.mjs task -m <model> [-p key=value]... [--params-json '<json>'] [-o <dir>] [--no-wait] [--interval 5] [--timeout 1800] [--max-credits <n>]
+# Async generation: video / digital human → submits, polls, downloads automatically
+node scripts/oxwai.mjs task -m <model> [-p key=value]... [--params-json '<json>'] [-o <dir>] [--no-wait] [--interval 5] [--timeout 1800] [--max-credits <n>] [--dry-run]
 
 # Resume polling a submitted task (e.g. after a timeout) and download outputs
 node scripts/oxwai.mjs poll --task-id <id> [-o <dir>]
-
-# Preflight a paid image call without submitting it (full-detail prompt — do not pre-compress)
-node scripts/oxwai.mjs gen -m seedream-5.0-flash -p prompt="a full-detail, concrete prompt" -p aspect_ratio="3:2" --dry-run
-
-# Add an explicit cap only when a smaller limit is proven in this session (catalog cap,
-# user-reported 400, or service doc) — never from memory of an old incident
-node scripts/oxwai.mjs gen -m <model> -p prompt="..." --max-prompt-chars <n> --dry-run
 ```
 
-Examples:
+Examples (the `-m` values are placeholders — always use real ids from `models`):
 
 ```bash
-# Text-to-image (defaults: 9:16, 1K — map onto the entry's actual param names)
+# Text-to-image with the defaults
 node scripts/oxwai.mjs gen -m <image-model-id> -p prompt="a neon-lit alley in the rain, cinematic" -p aspect_ratio="9:16" -p resolution="1K"
 
-# Image-to-video (reference image as public URL)
-node scripts/oxwai.mjs task -m <video-model-id> -p prompt="camera slowly pushes in" -p image=https://example.com/ref.jpg
+# Image-to-video with the defaults (reference image as a public URL)
+node scripts/oxwai.mjs task -m <video-model-id> -p prompt="camera slowly pushes in" -p image=https://example.com/ref.jpg -p aspect_ratio="16:9" -p resolution=480p
 
 # Generate speech
 node scripts/oxwai.mjs gen -m <tts-model-id> -p text="今天天气不错" -p voice=female-warm
 
-# Compare a model with its eco twin before spending — one batched call
-# (eco prices are dynamic — estimates)
-node scripts/oxwai.mjs estimate -m seedance-2.5,seedance-2.5-eco -p resolution=480p -p duration=5
+# One batched quote for the shortlist — a model, its eco twin, a third candidate
+node scripts/oxwai.mjs estimate -m kling-4.5,kling-4.5-eco,seedance-2.5-eco -p aspect_ratio="16:9" -p resolution=480p -p duration=5
 
-# Price three candidates at once, then let the user pick
-node scripts/oxwai.mjs estimate -m kling-4.5,kling-4.5-eco,seedance-2.5-eco -p resolution=480p -p duration=5
-
-# Pre-check an eco budget cap at the planned params before submitting
+# Pre-check an eco budget cap at the planned params
 node scripts/oxwai.mjs estimate -m kling-4.5-eco -p resolution=480p -p duration=5 --max-credits 100
 ```
-
-(The `-m` values above are placeholders — always use real ids from `models`.)
 
 ## Error handling
 
@@ -151,7 +171,7 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 
 | Signal | Meaning | What to do |
 |---|---|---|
-| 400 | Application/parameter rejection | Do **not** use the same paid request to debug. Run `--dry-run`, shorten the prompt, and remove params not in the catalog. Cloudflare headers only prove the proxy is present; they do not prove Cloudflare created the 400. |
+| 400 | Application/parameter rejection | Do **not** use the same paid request to debug. Run `--dry-run`, drop params not in the catalog, and only if a long prompt still 400s compress it (see Important rules) |
 | 401 / missing key | `OXWAI_MEDIA_API_KEY` absent or invalid | Ask the user for a valid `ak_...` key |
 | 402 | Insufficient credits | Tell the user to top up, then retry |
 | 403 | Account level too low for this model/api, or key lacks permission | Suggest a lower-tier model from the catalog, or ask the user to upgrade |
@@ -165,8 +185,10 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 
 - **Outputs expire.** The API is zero-storage: output URLs are short-lived upstream URLs. Only the local files downloaded by the CLI are durable — never hand users a raw output URL.
 - **Billing.** Sync `gen` charges per successful call. `task` uses two-phase billing (hold on submit, settle at terminal state); **failed tasks are not charged**. Report the printed cost to the user. If a generation succeeds but download fails, the CLI prints the cost and saves the signed source in a `.failed-source.txt` file for an immediate retry — do not submit a duplicate solely because the first download failed.
-- **Debug without spending.** Never probe a billable endpoint with raw `curl`/`fetch`. Use `--dry-run`, then make one intentional generation call. Reconcile store billing by successful request IDs, not by counting every rejected 400.
-- **Video takes minutes.** Keep `task` polling as-is; do not submit duplicates while one is running. If the user asks for several clips, submit them as separate sequential commands.
-- **Prompt quality matters.** For image and video models, write rich, concrete prompts (subject, framing, lighting, motion, style, mood). When the user is vague, run the prompt gate: propose one concrete rewrite and confirm in a single round instead of interrogating; if the user declines optimization or asks for speed, make tasteful cinematic choices yourself and say which you made.
-- **Costs are estimates until settled.** Any credit figure you show before generation comes from `estimate` / `--dry-run` and must be presented as an estimate (预估). With the API key set, `estimate` calls the server estimate API and returns the **pre-hold caliber** — `estimated_cost` for a task-based model is exactly what gets frozen on submit (usage-priced models include the 20% safety uplift), eco models carry `max_cost` (worst case across the fallback chain) and the `--max-credits` pre-check. Eco-model pricing is dynamic; report the settled cost the CLI prints after generation, and flag the difference when it matters. Never do cost math by hand from the catalog JSON — use `estimate`. Without a key, estimates are local approximations and the output labels them so.
-- **Prompt limits come from the live catalog, not memory.** The only standing cap is the model entry's `params.prompt.desc`. Incident-derived caps go stale once the service fixes them — a model that once rejected long prompts may accept them today — so never compress a prompt or pass `--max-prompt-chars` based on a remembered or secondhand limit: that silently destroys detail the user asked for. Write the full-detail prompt the request deserves; only when preflight (`--dry-run`) or a real 400 **in this session** proves a smaller cap, compress (never truncate), flag the loss to the user, and pass `--max-prompt-chars <n>`. Do not probe an unknown limit with billable calls.
+- **Debug without spending.** Never probe a billable endpoint with raw `curl`/`fetch`. Use `--dry-run`, then make one intentional generation call.
+- **No paid call without a go-ahead.** Listing and quoting are free and are the default deliverable; every billable `gen`/`task` call waits for 「开始生成」 unless `autoGenerate` is on in the preferences file — see The generation gate.
+- **Photorealistic by default.** Image and video prompts are written as real photography unless the user names another art style or a specialized flow pins its own (Kling anime-combat = animation) — Phase 1 → Slots.
+- **One output per request.** Images, video, and audio each generate exactly one item — never several in one call, never several calls in a row — unless the user explicitly asks for more (Phase 1 → Slots). An explicit N is quoted as N and run as N single-output calls, one after another.
+- **Video takes minutes.** Keep `task` polling as-is; do not submit duplicates while one is running.
+- **Costs are estimates until settled.** Label every pre-generation credit figure as an estimate, in the user's language; report the settled cost after generation and flag eco differences. Never do cost math by hand from the catalog JSON — without a key, estimates are local approximations and the output says so.
+- **Prompt limits come from the live catalog, not memory.** The only standing cap is the model entry's `params.prompt.desc`. Incident-derived caps go stale once the service fixes them, so never compress a prompt or pass `--max-prompt-chars` on a remembered or secondhand limit — that silently destroys detail the user asked for. Write the full-detail prompt; only when preflight (`--dry-run`) or a real 400 **in this session** proves a smaller cap, compress (never truncate), flag the loss to the user, and pass `--max-prompt-chars <n>`.

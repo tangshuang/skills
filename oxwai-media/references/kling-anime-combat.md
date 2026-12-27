@@ -1,59 +1,23 @@
 # Kling 4.5 anime-combat video creation
 
-> **Source**: adapted for oxwai-media from the kling-pe skill built on Li Yue's field-tested
-> "Kling 4.5 Preview moderation-safe playbook" methodology (X @liyue_ai, 2026-12-19), including
-> its anime-combat direction layer. This file is self-contained: it takes a rough user idea all
-> the way to a submitted Kling generation task.
+> **Source**: adapted for oxwai-media from the kling-pe skill built on Li Yue's field-tested "Kling 4.5 Preview moderation-safe playbook" methodology (X @liyue_ai, 2026-12-19), including its anime-combat direction layer. This file is self-contained: it takes a rough user idea all the way to a submitted Kling generation task.
 
 ## When to load this
 
-The user wants an **animated fight / duel video** on Kling, or names no model but the brief
-matches any of:
+Routed from SKILL.md (Specialized flows) for an **animated fight / duel video** on Kling — 2D anime / cel / 2.5D / Chinese 3D-animation duels, brawls, showdowns, a "fight scene", or film/game IP fan-made combat (the high-risk zone for copyright moderation). Read this whole file before writing anything. If the user names Kling but the brief is **not** animated combat (e.g. live-action realism), use only Steps 1-4 + Step 6 and skip the Step 5 direction layer.
 
-- Trigger words: "可灵", "Kling", "kling 4.5", "动漫打斗", "动画打斗", "二次元打斗", "作画",
-  "二创视频", "anime fight", "anime combat", "sakuga", "fight scene"
-- Subject signals: 2D anime / cel / 2.5D / Chinese 3D-animation duels, brawls, showdowns;
-  film/game IP fan-made combat (the high-risk zone for copyright moderation)
-
-On a match: read this whole file before writing anything. If the user names Kling but the brief
-is **not** animated combat (e.g. live-action realism), use only Steps 1-4 + Step 6 and skip the
-Step 5 direction layer.
-
-Write the compiled prompt in the user's language — Chinese and English both work on Kling; the
-four-segment headers below are given in English with Chinese equivalents. Terminology pairs
-(English + Chinese written together) are the most robust across moderation channels.
+Write the compiled prompt in the user's language — Chinese and English both work on Kling; the four-segment headers below are given in English with Chinese equivalents. Terminology pairs (English + Chinese written together) are the most robust across moderation channels.
 
 ## Model resolution (eco first, fuzzy-matched against the live catalog)
 
-**The catalog is the single source of truth and ids drift — re-resolve every time; never
-hardcode.**
-
-```bash
-node scripts/oxwai.mjs models            # quick list; look for series=kling rows
-node scripts/oxwai.mjs models --json     # verify the matched entry's params/capability/limits
-```
+**The catalog is the single source of truth and ids drift — re-resolve every time; never hardcode.** Find the rows whose id contains `kling` in the quick list (`models --type video`; series grouping is not in the agent projection), then verify the matched entries' `params` / `capability` / `limits` (SKILL.md → Phase 1).
 
 Resolution rules, in order:
 
-1. **Fuzzy match**: among `series=kling` entries, find ids containing both `kling` and `4.5`
-   (a user saying "kling-4.5" may map onto inconsistent spellings such as `kling-4.5-eco` or
-   `kling-v4.5-preview`).
-2. **Eco first (the standing preference for this flow)**: when several match, default to the
-   `-eco`-suffixed one and mention the standard twin exists (fixed pricing, for when cost
-   predictability matters). Skip the generic both-variants menu — this flow's single
-   confirmation round replaces it.
-3. **Quote stage (询价) — mandatory before anything billable.** Price the candidates with one
-   batched call at the planned draft params:
-   `estimate -m <eco-id>,<preview-id> -p resolution=480p -p duration=<n>`
-   (a second call at `resolution=1080p` when quoting the final). With the API key set this is
-   the server-side pre-hold caliber: `estimated_cost` on a task-based model is exactly what a
-   submit freezes; eco entries also carry `max_cost` (worst case across the fallback chain) —
-   report both, always labeled estimates. A model that cannot be priced comes back as
-   `{model, error}` without blocking the rest — that error is precisely what a submit would
-   hit, so drop that candidate and say so. No key configured → the CLI falls back to a local
-   approximation from catalog pricing and labels it; treat those figures as rougher.
-4. **Fallback**: if no 4.5 exists in the catalog, take the newest kling-series entry by
-   `releasedAt` and tell the user about the version change.
+1. **Fuzzy match**: among the `kling`-containing ids, find ids containing both `kling` and `4.5` (a user saying "kling-4.5" may map onto inconsistent spellings such as `kling-4.5-eco` or `kling-v4.5-preview`).
+2. **Eco first (the standing preference for this flow)**: when several match, default to the `-eco`-suffixed one and mention the standard twin exists (fixed pricing, for when cost predictability matters). This flow replaces the generic both-variants menu with its eco-first pick — the single ask round still quotes both twins.
+3. **Quote — mandatory before anything billable.** One batched call at the planned draft params, `estimate -m <eco-id>,<preview-id> -p aspect_ratio=16:9 -p resolution=480p -p duration=<n>`, plus a second call at `resolution=1080p` when quoting the final. Report the eco pick's `estimated_cost` and `max_cost` and the twin's fixed price, all labeled estimates. A model that comes back `{model, error}` is dropped — that error is exactly what a submit would hit; say so.
+4. **Fallback**: if no 4.5 exists in the catalog, take the newest kling-series entry (by `releasedAt` where the entry has it, else by the highest version in the id) and tell the user about the version change.
 
 ### The two 4.5 twins (snapshot at time of writing — verify against the live catalog)
 
@@ -64,77 +28,39 @@ Resolution rules, in order:
 | Modes | reference / t2v | i2v / t2v |
 | Duration · resolution | 3-45 s; 480p (cheap draft) / 1080p (final) | same |
 | Aspect ratio | 16:9 (default) / 4:3 / 21:9 / 1:1 / 3:4 / 9:16 | same for t2v; i2v follows the first frame, not selectable |
-| Pricing | eco price-comparison chain, dynamic (snapshot: ~25 cr/s @480p, 62 cr/s @1080p) | per-second (snapshot: 50 cr/s @480p, 185 cr/s @1080p) |
+| Pricing | eco price-comparison chain, dynamic — quote it | fixed per-second — quote it |
 | Command | `task` (taskBased) | `task` (taskBased) |
 
-**The reference strategy branches on this** (the source methodology assumed Kling takes only a
-single first frame; the oxwai eco twin supports all-round reference, so the strategy upgrades):
+**The reference strategy branches on this** (the source methodology assumed Kling takes only a single first frame; the oxwai eco twin supports all-round reference, so the strategy upgrades):
 
-- **Eco default path (split binding)**: pass character and scene images **separately** —
-  `@Image1` = hero, `@Image2` = rival, `@Image3` = scene/landmark. No same-ratio composite frame
-  needed. Reference images with a single subject each give the highest fidelity.
-- **Preview path (single composite frame)**: follow the source methodology — put every on-screen
-  character's design and the unified art style into **one** first-frame image whose aspect ratio
-  exactly matches the target video (a 16:9 video gets a 16:9 first frame); otherwise the forced
-  crop deforms the opening or drifts the style.
-- **Pure text-to-video**: with no reference images, design a high-recognition opening hook for
-  the first 1-3 s (fisheye low-angle from inside a prop, extreme backlit silhouette, a reflection
-  in a weapon).
-
-### Cost anchors (dynamic — the quote stage is authoritative)
-
-Eco 45 s: ≈1125 @480p / ≈2790 @1080p; eco 5 s: ≈125 @480p — local-approximation snapshots
-for orientation only. Report the numbers the quote stage (rule 3 above) returns, in the
-server's pre-hold caliber. **Long videos are real money: always draft at 480p first** (see
-"Generation path").
+- **Eco default path (split binding)**: pass character and scene images **separately** — `@Image1` = hero, `@Image2` = rival, `@Image3` = scene/landmark. No same-ratio composite frame needed. Reference images with a single subject each give the highest fidelity.
+- **Preview path (single composite frame)**: follow the source methodology — put every on-screen character's design and the unified art style into **one** first-frame image whose aspect ratio exactly matches the target video (a 16:9 video gets a 16:9 first frame); otherwise the forced crop deforms the opening or drifts the style.
+- **Pure text-to-video**: with no reference images, design a high-recognition opening hook for the first 1-3 s (fisheye low-angle from inside a prop, extreme backlit silhouette, a reflection in a weapon).
 
 ## Compiling the prompt — six steps
 
-Mission: compile the user's idea, rough sketch, or draft into a Kling prompt that is sharp,
-style-stable, narratively coherent, and unlikely to trip copyright or safety moderation. The
-rougher the input, the more this file orchestrates.
+Mission: compile the user's idea, rough sketch, or draft into a Kling prompt that is sharp, style-stable, narratively coherent, and unlikely to trip copyright or safety moderation. The rougher the input, the more this file orchestrates.
 
 Non-negotiable principles:
 
-1. **Intent first**: never change the characters and their number, key props, setting, causal
-   chain, or outcome the user set; subjects, shot sizes, styles, and colors the user stated are
-   obeyed as written.
-2. **Structure first**: always reorganize into the standard four-segment structure — no synonym
-   rewriting. A draft that is already well-structured may keep its segmentation and timeline, but
-   must still gain the spec lock and the sound segment.
-3. **Zero proper nouns**: no series names, character names, organization names, technique names,
-   or canon place names anywhere in the prompt — including mentions in negated form.
-4. **One best version**: output exactly one prompt, the best-judged one; multiple versions only
-   when the user explicitly asks to compare. On a broad topic where the user wants to pick a
-   direction first, offer 3-5 concept options before the full prompt.
-5. **Only submittable content**: analysis, moderation tactics, and revision reasons never go
-   inside the prompt — put them in the delivery notes outside the code block.
-6. **Minimal clarification**: complete anything reasonably inferable; merge remaining
-   result-changing ambiguities into one question.
+1. **Intent first**: never change the characters and their number, key props, setting, causal chain, or outcome the user set; subjects, shot sizes, styles, and colors the user stated are obeyed as written.
+2. **Structure first**: always reorganize into the standard four-segment structure — no synonym rewriting. A draft that is already well-structured may keep its segmentation and timeline, but must still gain the spec lock and the sound segment.
+3. **Zero proper nouns**: no series names, character names, organization names, technique names, or canon place names anywhere in the prompt — including mentions in negated form.
+4. **One best version**: output exactly one prompt, the best-judged one; multiple versions only when the user explicitly asks to compare. On a broad topic where the user wants to pick a direction first, offer 3-5 concept options before the full prompt.
+5. **Only submittable content**: analysis, moderation tactics, and revision reasons never go inside the prompt — put them in the delivery notes outside the code block.
+6. **Minimal clarification**: complete anything reasonably inferable; merge remaining result-changing ambiguities into one question.
 
 ### Step 1: Specs and reference strategy
 
-Fix four specs and write them into the prompt's first segment: aspect ratio (default 16:9),
-duration (default 45 s, range 3-45), resolution (480p draft / 1080p final), and art-style school
-(theatrical cel, 90s film, fluorescent pop, ukiyo-e, AAA game capture, live-action cinema, …).
+Fix four specs and write them into the prompt's first segment: aspect ratio (default 16:9), duration (default 45 s, range 3-45), resolution (480p draft / 1080p final), and art-style school (theatrical cel, 90s film, fluorescent pop, ukiyo-e, AAA game capture, live-action cinema, …).
 
-**Hard medium lock**: state the core render feel and optical signature plus a negative constraint
-against drift — for 2D, "no 3D modeling or photoreal CG"; for photoreal, "no cheap plastic CG
-look"; for game capture, lock the camera perspective and HUD discipline.
+**Hard medium lock**: state the core render feel and optical signature plus a negative constraint against drift — for 2D, "no 3D modeling or photoreal CG"; for photoreal, "no cheap plastic CG look"; for game capture, lock the camera perspective and HUD discipline.
 
-Pick the reference strategy per the capability table above (eco split binding / preview
-same-ratio composite / pure-t2v opening hook). Two most stable openings: **solo reveal** — the
-first frame (or `@Image1`) holds a single hero close-up, letting the model lock face, costume,
-and line quality for 3-4 s before the rival breaks into frame; **standoff** — both fighters
-on-screen in stance, exchanging blows from second zero. Many characters → several clips locking
-1-2 each, or one frontal group close-up.
+Pick the reference strategy per the capability table above (eco split binding / preview same-ratio composite / pure-t2v opening hook). Two most stable openings: **solo reveal** — the first frame (or `@Image1`) holds a single hero close-up, letting the model lock face, costume, and line quality for 3-4 s before the rival breaks into frame; **standoff** — both fighters on-screen in stance, exchanging blows from second zero. Many characters → one frontal group close-up that locks them all in a single clip; split into several clips only when the user explicitly asks for it.
 
 ### Step 2: Copyright and moderation de-sensitization (visual translation)
 
-The platform reviews with **semantic-level LLM copyright judgment + risky-action word
-co-occurrence screening** — deleting the series and character names alone still gets caught.
-Think of it as briefing an artist who has never seen the original: describe only the visible
-geometry, colors, materials, lighting, and physical motion.
+The platform reviews with **semantic-level LLM copyright judgment + risky-action word co-occurrence screening** — deleting the series and character names alone still gets caught. Think of it as briefing an artist who has never seen the original: describe only the visible geometry, colors, materials, lighting, and physical motion.
 
 | Dimension | Forbidden | Visual-translation writing |
 |---|---|---|
@@ -144,56 +70,26 @@ geometry, colors, materials, lighting, and physical motion.
 
 Two hard disciplines:
 
-- **Co-occurrence screening**: within one long prompt, never combine "modern city / subway /
-  campus / high-rises / dense crowds" with word roots like "explode / blast / bombard / destroy
-  / strike" — the co-occurrence gets the whole segment rejected.
-- **Translation rule**: write only "what it looks like, what color, how it moves" — never "what
-  it is called". Works for anime, film, and game IP alike.
+- **Co-occurrence screening**: within one long prompt, never combine "modern city / subway / campus / high-rises / dense crowds" with word roots like "explode / blast / bombard / destroy / strike" — the co-occurrence gets the whole segment rejected.
+- **Translation rule**: write only "what it looks like, what color, how it moves" — never "what it is called". Works for anime, film, and game IP alike.
 
 ### Step 3: Scene engineering (dry climate + landmark anchor)
 
-Beyond passing review and locking characters, the two most common failures are **mushy frames**
-and **off-world scenes**.
+Beyond passing review and locking characters, the two most common failures are **mushy frames** and **off-world scenes**.
 
-- **Subtract weather**: dense rain streaks, water mist, thick smoke, and violently fluttering
-  foliage are high-frequency noise that eats the model's motion budget and washes out crisp line
-  work. Unless the user insists, default to a cloudless sunny day, clear dusk, or a crisp
-  moonlit night — and lock it in the spec segment: "no rain, no fog, no water-vapor haze, frame
- 通透 sharp and clear throughout".
-- **Anchor with landmarks**: don't swap the battlefield for a jarring generic clearing just to
-  keep the frame clean (a pure-white plaza of stone pillars instantly breaks the world for anime
-  characters). Never write canon place names — instead write the most recognizable architecture
-  and terrain signatures, e.g.: ninja-village style — dark traditional tiled roofs, wooden
-  turrets, crisscrossing black utility poles and overhead wires, warm lantern-lit flagstone
-  streets, four giant carved faces side by side on the distant cliff, a clear full moon; canyon
-  finale style — two hundred-meter stone figures facing each other in a hand-seal stance, a wide
-  waterfall and dusk glow; pocket-dimension style — jagged giant cube pillars staggered high and
-  low in dark-gray void.
-- **Hard style lock**: the style segment must state the target texture plus the negative
-  constraint, e.g. "strictly locked to pure 2D hand-drawn cel shading with razor-sharp dark line
-  work; no 3D modeling or photoreal CG; no dialogue, no subtitles, no watermark".
+- **Subtract weather**: dense rain streaks, water mist, thick smoke, and violently fluttering foliage are high-frequency noise that eats the model's motion budget and washes out crisp line work. Unless the user insists, default to a cloudless sunny day, clear dusk, or a crisp moonlit night — and lock it in the spec segment: "no rain, no fog, no water-vapor haze, frame 通透 sharp and clear throughout".
+- **Anchor with landmarks**: don't swap the battlefield for a jarring generic clearing just to keep the frame clean (a pure-white plaza of stone pillars instantly breaks the world for anime characters). Never write canon place names — instead write the most recognizable architecture and terrain signatures, e.g.: ninja-village style — dark traditional tiled roofs, wooden turrets, crisscrossing black utility poles and overhead wires, warm lantern-lit flagstone streets, four giant carved faces side by side on the distant cliff, a clear full moon; canyon finale style — two hundred-meter stone figures facing each other in a hand-seal stance, a wide waterfall and dusk glow; pocket-dimension style — jagged giant cube pillars staggered high and low in dark-gray void.
+- **Hard style lock**: the style segment must state the target texture plus the negative constraint, e.g. "strictly locked to pure 2D hand-drawn cel shading with razor-sharp dark line work; no 3D modeling or photoreal CG; no dialogue, no subtitles, no watermark".
 
 ### Step 4: Four-act storyboard and five techniques
 
-Writing just "two fighters battle fiercely" makes the model swing weapons in place on loop.
-Before choreographing, answer the **director's three questions** (all genres, not just combat):
+Writing just "two fighters battle fiercely" makes the model swing weapons in place on loop. Before choreographing, answer the **director's three questions** (all genres, not just combat):
 
-1. **Where is the audience standing right now?** Fix the viewing position and viewpoint per shot
-   (bystander reads spatial relations / close tracking reads speed / POV reads predicament);
-   camera moves are derived from this answer, not picked from a lens-word list.
-2. **When does the audience know?** For each key reveal (danger, reversal, trump card), fix
-   whether it lands before the character (suspense), with the character (startle), or after
-   (relish). Stay consistent within one foreshadowing thread, and leave re-watchable clues.
-3. **Where does the ink go?** — **the detail-allocation rule**: three kinds of shots get written
-   out in full — the contact moment that decides the fight, the shot that establishes or
-   overturns spatial relations, and the moment information is revealed. Routine footwork,
-   transitions, and already-rhythmized exchanges are delegated to the model ("continuous
-   high-speed exchange" plus one or two representative moves). Test: if this passage were
-   rewritten another way, would the one look the audience must see still be guaranteed? If yes,
-   delegate; if no, write it out.
+1. **Where is the audience standing right now?** Fix the viewing position and viewpoint per shot (bystander reads spatial relations / close tracking reads speed / POV reads predicament); camera moves are derived from this answer, not picked from a lens-word list.
+2. **When does the audience know?** For each key reveal (danger, reversal, trump card), fix whether it lands before the character (suspense), with the character (startle), or after (relish). Stay consistent within one foreshadowing thread, and leave re-watchable clues.
+3. **Where does the ink go?** — **the detail-allocation rule**: three kinds of shots get written out in full — the contact moment that decides the fight, the shot that establishes or overturns spatial relations, and the moment information is revealed. Routine footwork, transitions, and already-rhythmized exchanges are delegated to the model ("continuous high-speed exchange" plus one or two representative moves). Test: if this passage were rewritten another way, would the one look the audience must see still be guaranteed? If yes, delegate; if no, write it out.
 
-Split the total duration into acts with clear progression (45 s → four acts; 30 s → three;
-10-15 s → two or three):
+Split the total duration into acts with clear progression (45 s → four acts; 30 s → three; 10-15 s → two or three):
 
 | Act (45 s baseline) | Job | Key points |
 |---|---|---|
@@ -204,50 +100,24 @@ Split the total duration into acts with clear progression (45 s → four acts; 3
 
 Embed five quality techniques inside the acts:
 
-1. **Alternate unconventional camera moves**: Dutch-angle low ground tracking, whip-pan hard
-   cuts on teleport, extreme wide fisheye, 360° tight orbit, weapon/prop-locked POV, 180°
-   sky-flipped rotation, and seamless object-wipe transitions via birds, water droplets, pillars.
-2. **Smears and impact frames**: write `Smear Frames` explicitly into high-speed action; insert
-   a `0.3-0.5 s pure black-and-white high-contrast hand-drawn impact frame` at hard weapon
-   contact or ultimate-move impact. Keep exactly one "slow-then-fast" tempo-shift node at the
-   core climax.
-3. **Clean backgrounds for fine close-ups**: during hand-seal, extreme-macro iris-pattern, or
-   micro-expression close-ups, switch the background to a pure clear sky, deep-blue night, or a
-   flat light curtain.
-4. **Sound-picture sync design**: list SFX and music as their own final segment with concrete
-   foley and sync nodes — leave nothing blank for the model to score randomly.
-5. **Special-medium camera discipline**: game-capture stays locked to third-person over-shoulder
-   or fixed first-person with a minimal HUD pinned to the screen edge; documentary/interview
-   styles keep restrained handheld or locked-off frames.
+1. **Alternate unconventional camera moves**: Dutch-angle low ground tracking, whip-pan hard cuts on teleport, extreme wide fisheye, 360° tight orbit, weapon/prop-locked POV, 180° sky-flipped rotation, and seamless object-wipe transitions via birds, water droplets, pillars.
+2. **Smears and impact frames**: write `Smear Frames` explicitly into high-speed action; insert a `0.3-0.5 s pure black-and-white high-contrast hand-drawn impact frame` at hard weapon contact or ultimate-move impact. Keep exactly one "slow-then-fast" tempo-shift node at the core climax.
+3. **Clean backgrounds for fine close-ups**: during hand-seal, extreme-macro iris-pattern, or micro-expression close-ups, switch the background to a pure clear sky, deep-blue night, or a flat light curtain.
+4. **Sound-picture sync design**: list SFX and music as their own final segment with concrete foley and sync nodes — leave nothing blank for the model to score randomly.
+5. **Special-medium camera discipline**: game-capture stays locked to third-person over-shoulder or fixed first-person with a minimal HUD pinned to the screen edge; documentary/interview styles keep restrained handheld or locked-off frames.
 
 ### Step 5: The anime-combat direction layer (enter for animated fights)
 
-Use whenever the subject is an animated form (2D hand-drawn / cel / 2.5D / Chinese 3D animation)
-with fighting, dueling, or exchange intent. Goal: upgrade from "two characters blasting effects
-at each other" to "a legible, weighty, rhythmically directed sakuga exchange".
+Use whenever the subject is an animated form (2D hand-drawn / cel / 2.5D / Chinese 3D animation) with fighting, dueling, or exchange intent. Goal: upgrade from "two characters blasting effects at each other" to "a legible, weighty, rhythmically directed sakuga exchange".
 
-**Receiver performance — where impact feel comes from.** Industry axiom: how hard a hit lands is
-read off the one taking it, not the one throwing it.
+**Receiver performance — where impact feel comes from.** Industry axiom: how hard a hit lands is read off the one taking it, not the one throwing it.
 
-- **Receiver three states** (the complete narrative of a heavy blow): **Brace** — the receiver
-  absorbs the contact: blocking arm deforms, heel grinds into the ground, cloth goes taut, but
-  the center of gravity holds; **Strain** — the support is about to give (knee bends lower, heel
-  pries up, palm root slips) — this is the beat worth drawing most finely; **Break** — the
-  support gives way: the center of gravity is surrendered, displacement, stagger, or a fall,
-  direction obeying the incoming force.
-- **Force transmission chain** (every link can be on screen): contact point → local deformation
-  at contact → center-of-gravity displacement → support response (ground cracks / beams sway) →
-  cost carried forward (next beat on the same side re-positions, switches hands, steps back half
-  a pace).
-- **Follow-through and the back half**: the action ending is not the description ending — the
-  stagger while recovering stance, the weapon's spring-back tremor, the second bounce of the
-  knocked-away fighter are all extensions of the weight. Write the attacker's strike by working
-  backwards from "what deformation the receiver will show".
-- **Rolling damage**: a taken punch stays visible in later action (guarding the ribs while
-  striking, landing without trusting the hurt leg) — it does not reset.
+- **Receiver three states** (the complete narrative of a heavy blow): **Brace** — the receiver absorbs the contact: blocking arm deforms, heel grinds into the ground, cloth goes taut, but the center of gravity holds; **Strain** — the support is about to give (knee bends lower, heel pries up, palm root slips) — this is the beat worth drawing most finely; **Break** — the support gives way: the center of gravity is surrendered, displacement, stagger, or a fall, direction obeying the incoming force.
+- **Force transmission chain** (every link can be on screen): contact point → local deformation at contact → center-of-gravity displacement → support response (ground cracks / beams sway) → cost carried forward (next beat on the same side re-positions, switches hands, steps back half a pace).
+- **Follow-through and the back half**: the action ending is not the description ending — the stagger while recovering stance, the weapon's spring-back tremor, the second bounce of the knocked-away fighter are all extensions of the weight. Write the attacker's strike by working backwards from "what deformation the receiver will show".
+- **Rolling damage**: a taken punch stays visible in later action (guarding the ribs while striking, landing without trusting the hurt leg) — it does not reset.
 
-**Sakuga grammar** (terms the model knows and that measurably change the look; write each once
-in English — pairing the Chinese equivalent once is the most robust across channels):
+**Sakuga grammar** (terms the model knows and that measurably change the look; write each once in English — pairing the Chinese equivalent once is the most robust across channels):
 
 | Term | Example phrasing | Effect |
 |---|---|---|
@@ -260,71 +130,35 @@ in English — pairing the Chinese equivalent once is the most robust across cha
 | silhouette separation (剪影分离) | "when the two overlap in a clinch, separate ownership by outline and value contrast; keep the contact point legible" | Readability insurance for high-speed melees |
 | hit-effect shape language (打击特效形状语言) | "hard collisions split into sharp straight fractures; heavy pressure blooms arced shock rings; energy hits suspend slow-falling particles" | Different forces get different shapes — not everything is an explosion cloud |
 
-Three-part action structure (the twelve principles' anticipation–action–follow-through):
-**anticipation** (wind-up, weight sitting back, cloth flicking the wrong way) → **action**
-(smear + speed lines + impact frame) → **follow-through** (limbs overshoot and rebound, hair and
-cloth settle half a beat late). Action without anticipation reads as teleporting; contact
-without follow-through reads as hitting nothing.
+Three-part action structure (the twelve principles' anticipation–action–follow-through): **anticipation** (wind-up, weight sitting back, cloth flicking the wrong way) → **action** (smear + speed lines + impact frame) → **follow-through** (limbs overshoot and rebound, hair and cloth settle half a beat late). Action without anticipation reads as teleporting; contact without follow-through reads as hitting nothing.
 
 **Camera discipline** (combat-specific, layered on Step 4's system):
 
-- **Shot-size division of labor**: wide shots manage space and footwork, mediums manage
-  offense-defense exchanges, close-ups manage emotion and contact detail. Any large-scale
-  technique (area effect, giant object, terrain change) gets at least one wide shot to establish
-  its footprint.
-- **The 180° line**: by default stay on one side of the axis within a single exchange; cross it
-  only with cover — the character themselves crossing camera, the camera swinging across with
-  one big strike, or a neutral-direction insert (dead-front / dead-back) as a bridge.
-- **Separate camera acceleration from character acceleration**: camera brakes first while the
-  character still flies (incoming pressure); camera leaves first while the character holds
-  steady (pulling detachment). Synchronized is flat; offset is drama.
-- **Three climax moves** (pick one per fight, don't stack all): **ramp-and-snap** — a 0.3-0.5 s
-  slow-motion orbit in the instant before contact, snapping back to real speed on impact;
-  **push-through** — the camera rockets along the attack's trajectory, passes through the
-  contact point, and lands on the receiver's deforming face; **impact-frame silence** — B/W
-  impact frame with all sound pulled for one beat, then sound and debris erupt together as
-  color returns.
-- **Scale anchors for giants and area effects**: a huge object must enter frame with a human
-  scale reference (a person beside its toe, a weapon reflecting a whole row of figures) —
-  otherwise it is big but not heavy.
+- **Shot-size division of labor**: wide shots manage space and footwork, mediums manage offense-defense exchanges, close-ups manage emotion and contact detail. Any large-scale technique (area effect, giant object, terrain change) gets at least one wide shot to establish its footprint.
+- **The 180° line**: by default stay on one side of the axis within a single exchange; cross it only with cover — the character themselves crossing camera, the camera swinging across with one big strike, or a neutral-direction insert (dead-front / dead-back) as a bridge.
+- **Separate camera acceleration from character acceleration**: camera brakes first while the character still flies (incoming pressure); camera leaves first while the character holds steady (pulling detachment). Synchronized is flat; offset is drama.
+- **Three climax moves** (pick one per fight, don't stack all): **ramp-and-snap** — a 0.3-0.5 s slow-motion orbit in the instant before contact, snapping back to real speed on impact; **push-through** — the camera rockets along the attack's trajectory, passes through the contact point, and lands on the receiver's deforming face; **impact-frame silence** — B/W impact frame with all sound pulled for one beat, then sound and debris erupt together as color returns.
+- **Scale anchors for giants and area effects**: a huge object must enter frame with a human scale reference (a person beside its toe, a weapon reflecting a whole row of figures) — otherwise it is big but not heavy.
 
 **Fight arc** (combat's narrative function — writing character and power through action):
 
-- **Style is character**: the cautious one probes and guards center line first; the arrogant one
-  opens his guard to bait; the veteran leaves an out in every move. The personality gap must be
-  readable from the choices made in the exchange.
-- **Standard arc** (mapped onto the four acts): standoff (spatial and power relations
-  established) → probing (mutual reads, rhythm set) → imbalance (one side gains the upper hand,
-  costs appear) → reversal (**trading earned cost for an opening — the capital of the reversal
-  must be planted in advance**: a spot wounded earlier, terrain damage left behind) → decision
-  (strongest single strike + resolution).
-- **Every move changes the conditions of the next**: damage taken, distance changes, a dropped
-  weapon, broken ground are the preconditions of the next move. A reversal out of nowhere is a
-  dead scene.
-- **Environment participates with direction**: damage obeys the force's direction; damage must
-  change later play (shattered ground makes footwork treacherous, a snapped pillar seals the
-  retreat); the aftermath stays until the end — nothing auto-repairs.
+- **Style is character**: the cautious one probes and guards center line first; the arrogant one opens his guard to bait; the veteran leaves an out in every move. The personality gap must be readable from the choices made in the exchange.
+- **Standard arc** (mapped onto the four acts): standoff (spatial and power relations established) → probing (mutual reads, rhythm set) → imbalance (one side gains the upper hand, costs appear) → reversal (**trading earned cost for an opening — the capital of the reversal must be planted in advance**: a spot wounded earlier, terrain damage left behind) → decision (strongest single strike + resolution).
+- **Every move changes the conditions of the next**: damage taken, distance changes, a dropped weapon, broken ground are the preconditions of the next move. A reversal out of nowhere is a dead scene.
+- **Environment participates with direction**: damage obeys the force's direction; damage must change later play (shattered ground makes footwork treacherous, a snapped pillar seals the retreat); the aftermath stays until the end — nothing auto-repairs.
 
-**Sound-picture offset** (the time gap between sound and picture is rhythm's hidden weapon;
-pairs with Step 6's sound segment):
+**Sound-picture offset** (the time gap between sound and picture is rhythm's hidden weapon; pairs with Step 6's sound segment):
 
-- **Sound arrives early**: the whoosh of a heavy strike lands 2-3 frames before it enters frame
-  (the viewer's neck tightens first).
-- **Sound arrives late**: the thud lands half a beat after impact — weight; simultaneous sound
-  is "crisp", crisp suits light quick exchanges, heavy hits must lag.
-- **One beat of silence**: for the single heaviest hit of the film, pull all sound for 0.2-0.3 s
-  (only breathing or a single tinnitus tone), then the echo erupts together with the picture.
-- **Aftermath sound narrates**: the second sound of a distant structure taking load (a beam's
-  delayed groan) says more about the scale of destruction than another slash would.
+- **Sound arrives early**: the whoosh of a heavy strike lands 2-3 frames before it enters frame (the viewer's neck tightens first).
+- **Sound arrives late**: the thud lands half a beat after impact — weight; simultaneous sound is "crisp", crisp suits light quick exchanges, heavy hits must lag.
+- **One beat of silence**: for the single heaviest hit of the film, pull all sound for 0.2-0.3 s (only breathing or a single tinnitus tone), then the echo erupts together with the picture.
+- **Aftermath sound narrates**: the second sound of a distant structure taking load (a beam's delayed groan) says more about the scale of destruction than another slash would.
 
-**Decisive contacts are written as "three frames"**: one frame before contact (anticipation and
-spacing), the tightest frame at contact (deformation and support), one frame after the break
-(displacement and follow-through) — write these three in full; the model fills in the between.
+**Decisive contacts are written as "three frames"**: one frame before contact (anticipation and spacing), the tightest frame at contact (deformation and support), one frame after the break (displacement and follow-through) — write these three in full; the model fills in the between.
 
 ### Step 6: Four-segment output and self-check
 
-Output the submittable prompt in a code block, four fixed modules (English headers given first;
-the Chinese equivalents in 【】 work identically on the Chinese channel):
+Output the submittable prompt in a code block, four fixed modules (English headers given first; the Chinese equivalents in 【】 work identically on the Chinese channel):
 
 ```text
 [Core art style & clarity specs]
@@ -349,12 +183,9 @@ closing resonance; state explicitly if no-dialogue pure combat; for spoken lines
 character and ultra-short phrasing separately.
 ```
 
-In eco multi-reference mode, rewrite the second segment as a reference binding declaration:
-"@Image1 = hero (visual description) … @Image2 = rival … @Image3 = scene" — bindings first,
-visual lock descriptions unchanged.
+In eco multi-reference mode, rewrite the second segment as a reference binding declaration: "@Image1 = hero (visual description) … @Image2 = rival … @Image3 = scene" — bindings first, visual lock descriptions unchanged.
 
-**Worked example** (original ninja duel, 30 s three-act compression, zero proper nouns
-throughout; shown in English — the Chinese version uses the 【】 headers verbatim):
+**Worked example** (original ninja duel, 30 s three-act compression, zero proper nouns throughout; shown in English — the Chinese version uses the 【】 headers verbatim):
 
 ```text
 [Core art style & clarity specs]
@@ -412,59 +243,31 @@ snap-back; score of racing shamisen, urgent taiko and burning electric guitar, h
 flash-cut and tempo-shift node, closing on night breeze and a quiet flute.
 ```
 
-Combat-segment writing demo (one act showing the "three frames + receiver three states +
-terminology + sound offset" combination; original scene):
+Combat-segment writing demo (one act showing the "three frames + receiver three states + terminology + sound offset" combination; original scene):
 
-> 14-20s [Close-pressure · receiver three states]: medium shot · 30° from the side · fast
-> lateral tracking following the monk's staff. The assassin's right dagger thrusts at the
-> throat; the monk crosses his staff to parry — at contact, insert a 0.2 s black-and-white
-> impact frame (Impact Frame); on the return to color the blocking arm's muscles compress
-> taut and the monk's feet grind into the bamboo litter without retreating (Brace); the
-> assassin twists his wrist into a three-strike combo, speed lines raking the frame along each
-> thrust, the monk's knee bending lower inch by inch, heel prying up half a bamboo shell
-> (Strain); the fourth thrust lands with full body weight, the monk releases the staff and
-> rolls with the force, the staff pinning into the bamboo trunk and trembling, and the monk
-> scoops a handful of bamboo litter to fling at the assassin's face (Break → counter). The
-> muffled thud of the blocked strike lands half a beat behind the picture; the bamboo shell
-> crack lands stacked on the second thrust.
+> 14-20s [Close-pressure · receiver three states]: medium shot · 30° from the side · fast lateral tracking following the monk's staff. The assassin's right dagger thrusts at the throat; the monk crosses his staff to parry — at contact, insert a 0.2 s black-and-white impact frame (Impact Frame); on the return to color the blocking arm's muscles compress taut and the monk's feet grind into the bamboo litter without retreating (Brace); the assassin twists his wrist into a three-strike combo, speed lines raking the frame along each thrust, the monk's knee bending lower inch by inch, heel prying up half a bamboo shell (Strain); the fourth thrust lands with full body weight, the monk releases the staff and rolls with the force, the staff pinning into the bamboo trunk and trembling, and the monk scoops a handful of bamboo litter to fling at the assassin's face (Break → counter). The muffled thud of the blocked strike lands half a beat behind the picture; the bamboo shell crack lands stacked on the second thrust.
 
 **Pre-delivery self-check**:
 
-- Characters and their number, key props, setting, causal chain, and outcome match the user's
-  intent; subjects, shot sizes, styles, and colors the user stated were not overridden.
-- Zero proper nouns (series, character, organization, technique, canon place names — including
-  negated mentions); no "city/campus/subway/high-rise + explode/blast/bombard/strike"
-  co-occurrence.
-- Reference strategy matches the model's capability: eco split binding, preview same-ratio
-  composite, pure-t2v opening hook; solo-reveal or standoff opening holds.
-- Dry climate by default, locked as "no rain, no fog, no water-vapor haze"; scene carries a
-  landmark anchor matching the characters' world.
-- Style segment carries the hard lock and negative constraint; declares no subtitles, no
-  watermark, and the dialogue state.
-- Acts split proportionally to duration with clear progression; at least the applicable subset
-  of {alternating camera moves, smears or impact frames, a slow-motion tempo-shift node,
-  sound-picture sync}; fine close-ups get clean backgrounds.
-- The director's three questions have answers; detail allocation obeys "three written-out shot
-  types + delegate the process".
-- Animated fights: decisive contacts written as three frames; receiver three states complete
-  and rolling damage persists; sakuga terms bilingual; the reversal spends capital earned
-  earlier — no comeback from nothing.
+- Characters and their number, key props, setting, causal chain, and outcome match the user's intent; subjects, shot sizes, styles, and colors the user stated were not overridden.
+- Zero proper nouns (series, character, organization, technique, canon place names — including negated mentions); no "city/campus/subway/high-rise + explode/blast/bombard/strike" co-occurrence.
+- Reference strategy matches the model's capability: eco split binding, preview same-ratio composite, pure-t2v opening hook; solo-reveal or standoff opening holds.
+- Dry climate by default, locked as "no rain, no fog, no water-vapor haze"; scene carries a landmark anchor matching the characters' world.
+- Style segment carries the hard lock and negative constraint; declares no subtitles, no watermark, and the dialogue state.
+- Acts split proportionally to duration with clear progression; at least the applicable subset of {alternating camera moves, smears or impact frames, a slow-motion tempo-shift node, sound-picture sync}; fine close-ups get clean backgrounds.
+- The director's three questions have answers; detail allocation obeys "three written-out shot types + delegate the process".
+- Animated fights: decisive contacts written as three frames; receiver three states complete and rolling damage persists; sakuga terms bilingual; the reversal spends capital earned earlier — no comeback from nothing.
 - The SFX & music segment is complete and states the dialogue status.
 
 ## Generation path (oxwai commands)
 
-**Flow: resolve model → quote stage (询价, both twins, both resolutions) → one confirmation
-round → 480p draft first → user confirms the bones → 1080p final.**
-Long videos are expensive: unless the user says "go straight to final" or "don't ask", the
-first submission defaults to a 480p draft with the quoted 480p/1080p figures shown together;
-on the draft, verify three things — no janky frames entering motion at the open, the mid-film
-slow-motion tempo feels right, and the style never drifts to 3D.
+**Flow: resolve model → compile → one ask round (SKILL.md → Phase 2) → generation gate → 480p draft → gate again → 1080p final.** Long videos are expensive, so the first submission defaults to a 480p draft. Settle the draft→final plan in the round itself (block ⑤ — "480p draft only" / "draft, then 1080p" / "1080p straight away"), with the 480p and 1080p quotes side by side. Each run is its own paid call and passes the generation gate on its own numbers. On the draft, verify three things — no janky frames entering motion at the open, the mid-film slow-motion tempo feels right, and the style never drifts to 3D.
 
 ```bash
 # 1. Resolve the model + verify the contract (never write ids from memory)
 node scripts/oxwai.mjs models | grep -i kling
 
-# 2. Quote stage (询价) — one batched call prices both twins; label every figure an estimate
+# 2. Quote — one batched call prices both twins; label every figure an estimate
 node scripts/oxwai.mjs estimate -m kling-4.5-eco,kling-v4.5-preview -p resolution=480p -p duration=45
 node scripts/oxwai.mjs estimate -m kling-4.5-eco,kling-v4.5-preview -p resolution=1080p -p duration=45
 
@@ -488,34 +291,14 @@ node scripts/oxwai.mjs task -m kling-v4.5-preview \
 
 Notes:
 
-- Always `--dry-run` first: it validates the params contract, mode, and command form (`task`,
-  not `gen`) with no billable call.
-- **Optional spend cap**: eco submissions accept `--max-credits <n>` (task route only) —
-  channels priced above the cap are excluded, so the run either stays inside the budget or
-  fails at submit instead of billing more than accepted. Pre-check it with
-  `estimate -m kling-4.5-eco -p ... --max-credits <n>`; if the estimate errors, the cap is too
-  low for those params.
-- Local reference images: read the file → base64 → pass as a data URL (keep the size sane; eco
-  takes at most 6 reference images).
-- Video generation is an async task measured in minutes; `task` polls and downloads
-  automatically, and prints a `poll --task-id` resume command on timeout — the task is not lost
-  and is never billed twice.
-- Prompt length: the catalog states no cap; on an opaque 400, materially compress the prompt
-  (trim in-act detail inside the four segments) rather than burning money probing the exact limit.
+- `--dry-run` first, `task` (never `gen`), `--max-credits` for a stated budget, async polling — all per SKILL.md (Phase 3, Eco cost ceiling).
+- Local reference images become base64 data URLs; the eco twin takes at most 6.
+- Prompt length: the catalog states no cap — submit the four segments whole. Only on an opaque 400, trim in-act detail inside the segments rather than burning money probing the exact limit.
 
 ## Testing and rejection triage
 
-- **Low-cost test path**: run 1-2 drafts at 480p to validate the core beats; once the bones are
-  confirmed, switch to 1080p for the final.
+- **Low-cost test path**: run **one** 480p draft to validate the core beats; once the bones are confirmed, switch to 1080p for the final.
 - **Three-step triage on repeated rejection** (when the user asks for help with refusals):
-  1. **Check the reference/first-frame image first**: if fully de-sensitized text is still
-     rejected instantly → clear the reference images and test pure text-to-video once; if that
-     passes, the reference image itself resembles the original's art style and tripped the
-     image-side review — tweak the reference's composition or costume details.
-  2. **Run a minimal probe**: an 80-100 word (or ~60-word English) fully original, innocuous
-     short prompt to confirm the channel works.
-  3. **Hunt co-occurrence or switch languages**: a long prompt hiding "city / rail transit +
-     explode / blast / bombard / strike" combinations gets the whole segment rejected — binary
-     search by deleting half the prompt to locate the offending act, or translate the
-     de-sensitized storyboard into the other language (the Chinese and English channels differ
-     in tolerance; the English channel is generally looser with action vocabulary).
+  1. **Check the reference/first-frame image first**: if fully de-sensitized text is still rejected instantly → clear the reference images and test pure text-to-video once; if that passes, the reference image itself resembles the original's art style and tripped the image-side review — tweak the reference's composition or costume details.
+  2. **Run a minimal probe**: an 80-100 word (or ~60-word English) fully original, innocuous short prompt to confirm the channel works.
+  3. **Hunt co-occurrence or switch languages**: a long prompt hiding "city / rail transit + explode / blast / bombard / strike" combinations gets the whole segment rejected — binary search by deleting half the prompt to locate the offending act, or translate the de-sensitized storyboard into the other language (the Chinese and English channels differ in tolerance; the English channel is generally looser with action vocabulary).
