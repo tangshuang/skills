@@ -104,7 +104,7 @@ A paid call — `gen` or `task` without `--dry-run` — spends credits the momen
 2. **Command by `taskBased`:** `true` → `task` (polls and downloads), `false` → `gen` — never by model type.
 3. **Params:** repeatable `-p key=value` (auto-parsed as JSON) or `--params-json '<json>'`. Reference images / audio must be public URLs or base64 data URLs; for a local file, read → base64 → data URL (macOS/BSD `base64 <file> | tr -d '\n'`, GNU/Linux/Git Bash `base64 -w0 <file>`, PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>'))`). Input-slot keys come from the entry's `inputFiles`.
 4. **Preflight:** the same command with `--dry-run` — validates against the catalog with no billable call and prints the cost. A fix that changes model, resolution, duration, count, or inputs sends you back through the gate.
-5. **Generate once.** The CLI downloads every output to `./oxwai-outputs/` (override with `-o`) and prints local paths plus credits. Show the user the paths and the cost; for eco models, flag settled-vs-estimate when they differ.
+5. **Generate once.** The CLI downloads every output to `./oxwai-outputs/` (override with `-o`) and prints local paths, the `request_id`, and credits. Show the user the paths, the `request_id`, and the cost. The `request_id` is the consumption record id — the same string shown under the item name on the billing/consumption page; the `task_id` (async tasks) is only the polling handle. For eco models, flag settled-vs-estimate when they differ.
 
 ## Specialized flows
 
@@ -181,10 +181,12 @@ The CLI exits non-zero and prints `[HTTP <status>] <code>: <message>` plus a hin
 | 5xx | Server-side error | Safe to retry after a short wait |
 | task timeout | Still running after `--timeout` (default 1800s) | The CLI prints a `poll --task-id ...` resume command — run it later; the task is NOT lost and won't be billed twice (billing settles at terminal state) |
 
+Polling (`task` after submit, and `poll`) is read-only and idempotent, so the CLI itself tolerates transient poll failures: network errors and 400/408/429/5xx responses are retried up to 4 times with backoff (`poll failed 1/4 ... retrying` lines). A 400 on the poll endpoint is the server's unmapped-error fallback, not a request rejection — do not abandon the task or resubmit while those retries are running. 404 (task gone) and auth errors stay fatal.
+
 ## Important rules
 
 - **Outputs expire.** The API is zero-storage: output URLs are short-lived upstream URLs. Only the local files downloaded by the CLI are durable — never hand users a raw output URL.
-- **Billing.** Sync `gen` charges per successful call. `task` uses two-phase billing (hold on submit, settle at terminal state); **failed tasks are not charged**. Report the printed cost to the user. If a generation succeeds but download fails, the CLI prints the cost and saves the signed source in a `.failed-source.txt` file for an immediate retry — do not submit a duplicate solely because the first download failed.
+- **Billing.** Sync `gen` charges per successful call. `task` uses two-phase billing (hold on submit, settle at terminal state); **failed tasks are not charged**. Report the printed cost to the user, and keep the printed `request_id` with the result — it is the consumption record id shown on the billing/consumption page (the `task_id` shown at submit time is only for `poll --task-id` resume). If a generation succeeds but download fails, the CLI prints the cost and saves the signed source in a `.failed-source.txt` file for an immediate retry — do not submit a duplicate solely because the first download failed.
 - **Debug without spending.** Never probe a billable endpoint with raw `curl`/`fetch`. Use `--dry-run`, then make one intentional generation call.
 - **No paid call without a go-ahead.** Listing and quoting are free and are the default deliverable; every billable `gen`/`task` call waits for 「开始生成」 unless `autoGenerate` is on in the preferences file — see The generation gate.
 - **Photorealistic by default.** Every image and video prompt opens with the photographic medium lock, and concept-art / illustration / CG wording stays out of it; another art style only when the user names it or a specialized flow pins its own (Kling anime-combat = animation) — Phase 1 → Slots.

@@ -72,29 +72,39 @@ hint_for() { # hint_for <http_code>
     esac
 }
 
-# api <method> <path> [json_body] — sets BODY and HTTP_CODE; dies on network error
+# api <method> <path> [json_body] — sets BODY and HTTP_CODE; dies on network error.
+# SOFT_API=1 (poll loop): transient failures (network error, 400/408/425/429/5xx)
+# return nonzero without dying so the caller can retry — polling is idempotent;
+# 404 and other codes still die.
 api() {
     _method="$1"; _path="$2"; _body="${3:-}"
     if [ -n "$_body" ]; then
-        _resp=$(curl -sS -w "$NL%{http_code}" -X "$_method" \
+        if ! _resp=$(curl -sS -w "$NL%{http_code}" -X "$_method" \
             -A "$UA" -H 'Accept: application/json' -H 'Content-Type: application/json' \
-            -H "Authorization: Bearer $KEY" -d "$_body" "$API_BASE$_path") || die "[network] request failed"
+            -H "Authorization: Bearer $KEY" -d "$_body" "$API_BASE$_path"); then
+            [ "${SOFT_API:-0}" = 1 ] && { HTTP_CODE=0; BODY=''; return 2; }
+            die "[network] request failed"
+        fi
     else
-        _resp=$(curl -sS -w "$NL%{http_code}" -X "$_method" \
+        if ! _resp=$(curl -sS -w "$NL%{http_code}" -X "$_method" \
             -A "$UA" -H 'Accept: application/json' \
-            -H "Authorization: Bearer $KEY" "$API_BASE$_path") || die "[network] request failed"
+            -H "Authorization: Bearer $KEY" "$API_BASE$_path"); then
+            [ "${SOFT_API:-0}" = 1 ] && { HTTP_CODE=0; BODY=''; return 2; }
+            die "[network] request failed"
+        fi
     fi
     HTTP_CODE="${_resp##*"$NL"}"
     BODY="${_resp%"$NL"*}"
     case "$HTTP_CODE" in
         2*) return 0 ;;
-        *)
-            _err=$(printf '%s' "$BODY" | grep -o '"err":"[^"]*"' | head -1 | cut -d'"' -f4)
-            _hint=$(hint_for "$HTTP_CODE")
-            die "[HTTP $HTTP_CODE] ${_err:-$(printf '%s' "$BODY" | head -c 300)}${_hint:+
-$_hint}" 1
+        400|408|425|429|5*)
+            [ "${SOFT_API:-0}" = 1 ] && return 1
             ;;
     esac
+    _err=$(printf '%s' "$BODY" | grep -o '"err":"[^"]*"' | head -1 | cut -d'"' -f4)
+    _hint=$(hint_for "$HTTP_CODE")
+    die "[HTTP $HTTP_CODE] ${_err:-$(printf '%s' "$BODY" | head -c 300)}${_hint:+
+$_hint}" 1
 }
 
 json_str() { printf '%s' "$1" | grep -o "\"$2\":\"[^\"]*\"" | head -1 | cut -d'"' -f4; }
@@ -188,6 +198,8 @@ cmd_gen() {
     require_key
     printf '> generating (sync) model=%s ...\n' "$MODEL"
     api POST /api/v1/generations "{\"model\":\"$MODEL\",\"params\":${PARAMS_JSON:-{}}}"
+    _rid=$(json_str "$BODY" request_id)
+    [ -n "$_rid" ] && printf 'request_id: %s (consumption record id — matches the billing/consumption page)\n' "$_rid"
     save_outputs "$BODY"
     _cost=$(json_num "$BODY" cost)
     [ -n "$_cost" ] && printf 'cost: %s credits\n' "$_cost"
@@ -201,6 +213,8 @@ cmd_task() {
     api POST /api/v1/tasks "{\"model\":\"$MODEL\",\"params\":${PARAMS_JSON:-{}}}"
     TASK_ID=$(json_str "$BODY" task_id)
     [ -n "$TASK_ID" ] || die "[api] task submit returned no task_id: $(printf '%s' "$BODY" | head -c 300)"
+    _rid=$(json_str "$BODY" request_id)
+    [ -n "$_rid" ] && printf 'request_id: %s (consumption record id — matches the billing/consumption page)\n' "$_rid"
     if [ "$NO_WAIT" -eq 1 ]; then
         printf 'task_id: %s\nresume with:\n  sh scripts/oxwai.sh poll --task-id %s -o %s\n' "$TASK_ID" "$TASK_ID" "$OUT_DIR"
         return 0
@@ -215,10 +229,35 @@ cmd_poll() {
     poll_loop
 }
 
+POLL_MAX_ERRORS=4 # consecutive transient poll failures tolerated
+
 poll_loop() {
     _start=$(date +%s)
+    _fails=0
     while :; do
+        SOFT_API=1
         api GET "/api/v1/tasks/$TASK_ID"
+        _rc=$?
+        SOFT_API=0
+        if [ "$_rc" -ne 0 ]; then
+            _fails=$((_fails + 1))
+            if [ "$_fails" -ge "$POLL_MAX_ERRORS" ]; then
+                if [ "$HTTP_CODE" = 0 ]; then
+                    die "[network] poll failed $_fails times in a row for task $TASK_ID" 1
+                fi
+                _err=$(printf '%s' "$BODY" | grep -o '"err":"[^"]*"' | head -1 | cut -d'"' -f4)
+                _hint=$(hint_for "$HTTP_CODE")
+                die "[HTTP $HTTP_CODE] poll failed $_fails times in a row: ${_err:-$(printf '%s' "$BODY" | head -c 300)}${_hint:+
+$_hint}" 1
+            fi
+            _wait=$((INTERVAL * _fails))
+            [ "$_wait" -gt 30 ] && _wait=30
+            printf '  poll failed %s/%s (HTTP %s) — transient, retrying in %ss (polling is idempotent)\n' \
+                "$_fails" "$POLL_MAX_ERRORS" "${HTTP_CODE:-network}" "$_wait"
+            sleep "$_wait"
+            continue
+        fi
+        _fails=0
         _status=$(json_str "$BODY" status)
         if [ "$_status" = 'succeeded' ]; then
             save_outputs "$BODY"

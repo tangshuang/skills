@@ -73,6 +73,11 @@ const USAGE = `Usage:
 
   node oxwai.mjs poll --task-id <id> [-o <dir>] [--interval <sec>] [--timeout <sec>]
       Resume polling an existing task and download outputs on success.
+      task/poll tolerate transient poll failures (network errors, 400/408/429/5xx):
+      up to 4 consecutive failures are retried with backoff — polling is
+      read-only and idempotent, so retrying never double-charges. A 400 on the
+      poll endpoint is the server's unmapped-error fallback, not a request
+      rejection. 404 (task gone/expired) and auth errors remain fatal.
 
   node oxwai.mjs --help
 
@@ -953,7 +958,8 @@ async function submitTask(model, params, auth, maxCredits) {
     });
     const taskId = result?.task_id;
     if (!taskId) throw new Error(`[api] task submit returned no task_id: ${JSON.stringify(result).slice(0, 300)}`);
-    return taskId;
+    // request_id: consumption record id (billing/log attribution key); task_id: polling handle only
+    return { taskId, requestId: result?.request_id || null };
 }
 
 async function cmdGen(flags) {
@@ -979,6 +985,8 @@ async function cmdGen(flags) {
         timeoutMs: GEN_TIMEOUT,
     });
     const cost = result?.cost;
+    const requestId = result?.request_id;
+    if (requestId) log(`request_id: ${requestId} (consumption record id — matches the billing/consumption page)`);
     try {
         await saveAllOutputs(result?.outputs, outDir, model);
     } catch (err) {
@@ -988,10 +996,27 @@ async function cmdGen(flags) {
     if (cost !== undefined) log(`cost: ${cost} credits`);
 }
 
+/**
+ * Transient poll-stage failures worth retrying. Polling GET /tasks/:id is
+ * read-only and idempotent (server caches terminal results), so retrying is
+ * safe and never double-charges. Note a 400 on THIS endpoint is the server's
+ * unmapped-error fallback ("Bad Request"), not a request rejection; a 404
+ * (task gone) and auth/billing codes stay fatal.
+ */
+function isTransientPollError(err) {
+    const status = err?.httpStatus;
+    if (status === undefined || status === null) return true; // network-layer failure
+    return status === 400 || status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+/** Consecutive transient poll failures tolerated before giving up. */
+const MAX_POLL_ERRORS = 4;
+
 async function pollUntilTerminal(taskId, auth, flags, outDir, model) {
     const interval = Math.max(2, Number(flags.get('interval')?.[0]) || DEFAULT_POLL_INTERVAL);
     const timeout = Math.max(30, Number(flags.get('timeout')?.[0]) || DEFAULT_TASK_TIMEOUT);
     const startedAt = Date.now();
+    let pollErrors = 0;
     // eslint-disable-next-line no-constant-condition
     while (true) {
         let result;
@@ -1001,8 +1026,15 @@ async function pollUntilTerminal(taskId, auth, flags, outDir, model) {
             if (err?.httpStatus === 404) {
                 fail(new Error(`[task] ${taskId} not found (expired or wrong id). Tasks may be cleaned up after their retention window.`));
             }
-            throw err;
+            pollErrors += 1;
+            if (!isTransientPollError(err) || pollErrors >= MAX_POLL_ERRORS) throw err;
+            const wait = Math.min(interval * pollErrors, 30);
+            log(`  [${nowStamp()}] poll failed ${pollErrors}/${MAX_POLL_ERRORS}: ${err.message}`);
+            log(`  [${nowStamp()}] transient — retrying in ${wait}s (the task keeps running server-side; polling is idempotent)`);
+            await new Promise((r) => setTimeout(r, wait * 1000));
+            continue;
         }
+        pollErrors = 0;
         const status = result?.status;
         if (status === 'succeeded') {
             const cost = result?.cost;
@@ -1043,7 +1075,8 @@ async function cmdTask(flags) {
         return;
     }
     log(`> submitting task model=${model}${maxCredits !== undefined ? ` max_credits=${maxCredits}` : ''} ...`);
-    const taskId = await submitTask(model, params, auth, maxCredits);
+    const { taskId, requestId } = await submitTask(model, params, auth, maxCredits);
+    if (requestId) log(`request_id: ${requestId} (consumption record id — matches the billing/consumption page)`);
     if (noWait) {
         log(`task_id: ${taskId}`);
         log(`resume with:\n  node oxwai.mjs poll --task-id ${taskId} -o ${outDir}`);

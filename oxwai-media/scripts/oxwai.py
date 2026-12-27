@@ -832,6 +832,9 @@ def cmd_gen(args):
     result = request('/api/v1/generations', method='POST', body={'model': args.model, 'params': params},
                      auth=auth, timeout=GEN_TIMEOUT)
     cost = result.get('cost')
+    request_id = result.get('request_id')
+    if request_id:
+        log(f'request_id: {request_id} (consumption record id — matches the billing/consumption page)')
     try:
         save_all_outputs(result.get('outputs'), args.out, args.model)
     except Exception:
@@ -842,10 +845,27 @@ def cmd_gen(args):
         log(f'cost: {cost} credits')
 
 
+# Transient poll-stage failures worth retrying. Polling GET /tasks/:id is
+# read-only and idempotent (server caches terminal results), so retrying is
+# safe and never double-charges. A 400 on THIS endpoint is the server's
+# unmapped-error fallback ("Bad Request"), not a request rejection; 404
+# (task gone) and auth/billing codes stay fatal.
+TRANSIENT_POLL_STATUSES = frozenset({400, 408, 425, 429})
+MAX_POLL_ERRORS = 4  # consecutive transient poll failures tolerated
+
+
+def _is_transient_poll_error(err):
+    status = getattr(err, 'http_status', None)
+    if status is None:
+        return True  # network-layer failure
+    return status in TRANSIENT_POLL_STATUSES or status >= 500
+
+
 def poll_until_terminal(task_id, auth, args, out_dir, model_tag):
     interval = max(2, args.interval or DEFAULT_POLL_INTERVAL)
     timeout = max(30, args.timeout or DEFAULT_TASK_TIMEOUT)
     started = time.monotonic()
+    poll_errors = 0
     while True:
         try:
             result = request(f'/api/v1/tasks/{urllib.request.quote(task_id, safe="")}', auth=auth, timeout=60)
@@ -854,7 +874,16 @@ def poll_until_terminal(task_id, auth, args, out_dir, model_tag):
                 raise CliError(
                     f'[task] {task_id} not found (expired or wrong id). '
                     'Tasks may be cleaned up after their retention window.') from err
-            raise
+            poll_errors += 1
+            if not _is_transient_poll_error(err) or poll_errors >= MAX_POLL_ERRORS:
+                raise
+            wait = min(interval * poll_errors, 30)
+            log(f'  [{now_stamp()}] poll failed {poll_errors}/{MAX_POLL_ERRORS}: {err}')
+            log(f'  [{now_stamp()}] transient — retrying in {wait}s '
+                '(the task keeps running server-side; polling is idempotent)')
+            time.sleep(wait)
+            continue
+        poll_errors = 0
         status = result.get('status')
         if status == 'succeeded':
             cost = result.get('cost')
@@ -895,6 +924,9 @@ def cmd_task(args):
     task_id = result.get('task_id')
     if not task_id:
         raise CliError(f'[api] task submit returned no task_id: {json.dumps(result)[:300]}')
+    request_id = result.get('request_id')
+    if request_id:
+        log(f'request_id: {request_id} (consumption record id — matches the billing/consumption page)')
     if args.no_wait:
         log(f'task_id: {task_id}')
         log(f'resume with:\n  poll --task-id {task_id} -o {args.out}')
