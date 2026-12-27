@@ -69,7 +69,11 @@ reference-video or audio output).
    this question into the prompt-gate round when both are pending, so the user answers
    once. If the user picks the eco twin and mentions a budget, apply the ceiling flow
    above.
-3. No twin → proceed with the named model.
+3. No twin → **single candidate, confirm — don't menu.** Price the named model with
+   `estimate`, then ask one direct question — 「是否使用 `<model>` 生成？预估 ≈N 积分」
+   (in the user's language; include the eco `max_cost` worst case when it applies) — and
+   proceed on confirmation. Fold it into the prompt-gate round when that round is still
+   pending. A menu of one is an interrogation, not a choice.
 
 ## Path B — no model named
 
@@ -81,11 +85,16 @@ reference-video or audio output).
    intended strengths.
 3. **Budget signals:** "草稿 / 试试 / 批量 / 便宜" → lead with eco and flash/minimax-h3-eco
    class picks at modest resolution; "正式 / 头图 / 宣传片 / 片头" → flagship or pro tiers.
-4. **Compose the menu:** filter by capability, price the survivors in **one batched
+4. **Single survivor → confirm, don't menu.** If the capability filters leave exactly one
+   usable model, skip the options menu entirely: price it with `estimate`, then ask one
+   direct question — 「是否使用 `<model>` 生成？预估 ≈N 积分」 (in the user's language;
+   for eco models include the `max_cost` worst case) — and proceed on confirmation. Fold
+   it into the prompt-gate round when that round is still pending.
+5. **Compose the menu (two or more survivors):** price them in **one batched
    `estimate -m a,b,c` call** at the planned params, then present a recommendation plus
    at most two alternatives (one cheaper, one higher-end) with estimated costs and a
    one-line reason each.
-5. **Decide vs ask:** when the estimate is small (≲50 credits) or the user asked for
+6. **Decide vs ask:** when the estimate is small (≲50 credits) or the user asked for
    something quick, just decide and state the pick and reason in one line. Otherwise ask
    with the menu. Never present more than three options.
 
@@ -122,4 +131,4 @@ catalog → tell the user, re-select, and update the file.
 Writing it: only after the user makes an **explicit choice among presented options**, ask
 once — "以后这类生成都默认用这个方案吗？" Yes → write/update the file (touch only that
 family); no → record the family in `declined`. When you decided yourself without asking
-(Path B step 5), do not offer to save unless the user says they like the result.
+(Path B step 6), do not offer to save unless the user says they like the result.

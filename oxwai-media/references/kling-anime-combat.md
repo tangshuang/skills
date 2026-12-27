@@ -39,10 +39,20 @@ Resolution rules, in order:
    (a user saying "kling-4.5" may map onto inconsistent spellings such as `kling-4.5-eco` or
    `kling-v4.5-preview`).
 2. **Eco first (the standing preference for this flow)**: when several match, default to the
-   `-eco`-suffixed one; state the pick plus its `estimate` in one line, and mention the standard
-   twin exists (fixed pricing, for when cost predictability matters). Skip the generic
-   both-variants question menu.
-3. **Fallback**: if no 4.5 exists in the catalog, take the newest kling-series entry by
+   `-eco`-suffixed one and mention the standard twin exists (fixed pricing, for when cost
+   predictability matters). Skip the generic both-variants menu — this flow's single
+   confirmation round replaces it.
+3. **Quote stage (询价) — mandatory before anything billable.** Price the candidates with one
+   batched call at the planned draft params:
+   `estimate -m <eco-id>,<preview-id> -p resolution=480p -p duration=<n>`
+   (a second call at `resolution=1080p` when quoting the final). With the API key set this is
+   the server-side pre-hold caliber: `estimated_cost` on a task-based model is exactly what a
+   submit freezes; eco entries also carry `max_cost` (worst case across the fallback chain) —
+   report both, always labeled estimates. A model that cannot be priced comes back as
+   `{model, error}` without blocking the rest — that error is precisely what a submit would
+   hit, so drop that candidate and say so. No key configured → the CLI falls back to a local
+   approximation from catalog pricing and labels it; treat those figures as rougher.
+4. **Fallback**: if no 4.5 exists in the catalog, take the newest kling-series entry by
    `releasedAt` and tell the user about the version change.
 
 ### The two 4.5 twins (snapshot at time of writing — verify against the live catalog)
@@ -71,10 +81,12 @@ single first frame; the oxwai eco twin supports all-round reference, so the stra
   the first 1-3 s (fisheye low-angle from inside a prop, extreme backlit silhouette, a reflection
   in a weapon).
 
-### Cost anchors (dynamic — trust the `estimate` output)
+### Cost anchors (dynamic — the quote stage is authoritative)
 
-Eco 45 s: ≈1125 @480p / ≈2790 @1080p; eco 5 s: ≈125 @480p. **Long videos are real money:
-always draft at 480p first** (see "Generation path").
+Eco 45 s: ≈1125 @480p / ≈2790 @1080p; eco 5 s: ≈125 @480p — local-approximation snapshots
+for orientation only. Report the numbers the quote stage (rule 3 above) returns, in the
+server's pre-hold caliber. **Long videos are real money: always draft at 480p first** (see
+"Generation path").
 
 ## Compiling the prompt — six steps
 
@@ -441,19 +453,20 @@ terminology + sound offset" combination; original scene):
 
 ## Generation path (oxwai commands)
 
-**Flow: resolve model → estimate → 480p draft first → user confirms the bones → 1080p final.**
+**Flow: resolve model → quote stage (询价, both twins, both resolutions) → one confirmation
+round → 480p draft first → user confirms the bones → 1080p final.**
 Long videos are expensive: unless the user says "go straight to final" or "don't ask", the
-first submission defaults to a 480p draft with both 480p/1080p estimates shown together; on the
-draft, verify three things — no janky frames entering motion at the open, the mid-film
+first submission defaults to a 480p draft with the quoted 480p/1080p figures shown together;
+on the draft, verify three things — no janky frames entering motion at the open, the mid-film
 slow-motion tempo feels right, and the style never drifts to 3D.
 
 ```bash
 # 1. Resolve the model + verify the contract (never write ids from memory)
 node scripts/oxwai.mjs models | grep -i kling
 
-# 2. Estimate (eco pricing is dynamic — label every figure an estimate)
-node scripts/oxwai.mjs estimate -m kling-4.5-eco -p resolution=480p -p duration=45
-node scripts/oxwai.mjs estimate -m kling-4.5-eco -p resolution=1080p -p duration=45
+# 2. Quote stage (询价) — one batched call prices both twins; label every figure an estimate
+node scripts/oxwai.mjs estimate -m kling-4.5-eco,kling-v4.5-preview -p resolution=480p -p duration=45
+node scripts/oxwai.mjs estimate -m kling-4.5-eco,kling-v4.5-preview -p resolution=1080p -p duration=45
 
 # 3a. Eco pure text-to-video (pass the compiled four-segment prompt whole)
 node scripts/oxwai.mjs task -m kling-4.5-eco \
