@@ -24,9 +24,11 @@ gate, make tasteful choices yourself, and list the choices you made when deliver
    ("这段描述偏概念，直接生成的画面不可控").
 2. Propose **one** concrete rewrite in the user's language, following the family patterns
    below and the target model's prompt contract. Present it together with the param
-   defaults you intend to submit (aspect_ratio, duration, resolution, generate_audio …)
-   as a compact plan — and, if the model/cost choice is still open, fold that question
-   into the same turn so the user answers everything at once.
+   defaults you intend to submit as a compact plan — defaults: image `aspect_ratio=9:16` +
+   resolution 1K, video `aspect_ratio=16:9` + resolution 480p, family-typical duration,
+   `generate_audio` per family (see SKILL.md Default params); the user can swap any of
+   them in this same round — and, if the model/cost choice is still open, fold that
+   question into the same turn so the user answers everything at once.
 3. Ask one question: "按这版生成，还是要调整哪里？"
 4. Iterate at most twice, then submit the best version with a note ("我按自己的判断微调了
    X，不满意可以重生成"). Do not loop forever on revisions.
@@ -54,6 +56,9 @@ gate, make tasteful choices yourself, and list the choices you made when deliver
 
 - Read the model's `params.prompt.desc` first — several models state their cap there
   (e.g. Seedance: 中文 ≤500 字 / English ≤1000 words).
-- Known catalog lag: seedream-5.0-flash enforces ~45 CJK chars upstream — pass
-  `--max-prompt-chars 45` for it (see SKILL.md).
+- No declared cap → write the full-detail prompt. Never compress preemptively from a
+  remembered incident or a secondhand "this model takes short prompts" — stale caps go
+  away when the service fixes them, and compressing anyway silently destroys detail
+  (see SKILL.md Important rules). Pass `--max-prompt-chars <n>` only for a cap proven
+  in this session (preflight or a real 400).
 - Keep the rewrite inside the limit: compress, do not truncate.

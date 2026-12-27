@@ -8,7 +8,7 @@ labeled an **estimate** (预估), and are never invented.
 ## The estimate command
 
 ```bash
-node scripts/oxwai.mjs estimate -m <model>[,<model>...] [-p resolution=1080p] [-p duration=5] [--max-credits <n>] [--json]
+node scripts/oxwai.mjs estimate -m <model>[,<model>...] [-p resolution=480p] [-p duration=5] [--max-credits <n>] [--json]
 ```
 
 - Free read — no billable call, nothing is charged. With the API key set it calls the
@@ -90,13 +90,20 @@ reference-video or audio output).
    direct question — 「是否使用 `<model>` 生成？预估 ≈N 积分」 (in the user's language;
    for eco models include the `max_cost` worst case) — and proceed on confirmation. Fold
    it into the prompt-gate round when that round is still pending.
-5. **Compose the menu (two or more survivors):** price them in **one batched
-   `estimate -m a,b,c` call** at the planned params, then present a recommendation plus
-   at most two alternatives (one cheaper, one higher-end) with estimated costs and a
+5. **Compose the quote menu (two or more survivors) — 询价:** price them in **one batched
+   `estimate -m a,b,c` call** at the planned params — the defaults are image `9:16` @ 1K /
+   video `16:9` @ 480p unless the user stated otherwise (see SKILL.md Default params) —
+   then present a recommendation plus at most two alternatives (one cheaper, one
+   higher-end) as a numbered quote list: model, estimated cost (`max_cost` too for eco),
    one-line reason each.
-6. **Decide vs ask:** when the estimate is small (≲50 credits) or the user asked for
-   something quick, just decide and state the pick and reason in one line. Otherwise ask
-   with the menu. Never present more than three options.
+6. **Ask, don't appoint.** With two or more viable candidates the user always chooses —
+   show the quote list and wait. In the same round invite a spend ceiling
+   (「需要设积分上限吗？需要的话我按 `--max-credits` 提交」); an explicit budget
+   ("不要超过 100 积分") becomes `--max-credits 100`. The only license to decide yourself
+   is an explicit delegation ("你定" / "随便" / "直接生成" / "挑最便宜最快的就好") — then
+   state the pick and reason in one line. A small estimate (≲50 credits) or a rushed tone
+   ("快点") is **not** delegation and never authorizes skipping the menu. Never present
+   more than three options.
 
 ## Saved defaults (preferences file)
 

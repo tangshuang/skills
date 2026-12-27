@@ -36,13 +36,18 @@ the user picks freely. The catalog is the single source of truth; re-resolve eve
    prompt (compiled groups naturally run 250-350 CJK chars or 400-600 EN words). Before
    compiling to final length, read the chosen model's `params.prompt.desc` cap and target it:
    a catalog cap (e.g. seedream's ≤300 CJK / 600 EN words) is the ceiling to compress into —
-   compress prose, never truncate. A model with a much smaller enforced cap is a known
-   mismatch: seedream-5.0-flash has a verified ~45-CJK-char upstream limit (see SKILL.md)
-   despite advertising 300 — flag that trade-off in one line (hard compression to a sparse
-   sketch, or a roomier model) and let the user decide.
+   compress prose, never truncate. No declared cap → compile at full length; never compress
+   from a remembered incident (stale caps destroy wonder-pattern detail — see SKILL.md
+   Important rules). Only a cap proven this session (preflight or a real 400) justifies hard
+   compression — then flag the trade-off in one line (sparse sketch vs a roomier model) and
+   let the user decide.
 3. **Quote stage (询价) — mandatory before anything billable**, on whatever model(s) are in
    play: one batched `estimate -m a,b[,c] -p aspect_ratio=<ratio>` at the planned params —
-   report the per-image figure and the ×3-groups total. With the API key set this is the
+   submission defaults: `aspect_ratio=9:16` (the methodology's own hanging-scroll default
+   for colossi) + image resolution 1K, unless the user stated otherwise; other
+   per-archetype ratios (16:9 handscroll / 1:1 album) are offered as alternatives in this
+   same round, and ratio/resolution are swapped here, never silently — report the
+   per-image figure and the ×3-groups total. With the API key set this is the
    server-side pre-hold caliber; without it, a labeled local approximation. Image models are
    cheap relative to video (snapshot: seedream-5.5 ≈17, qwen-image-3.0 ≈20, wan-2.7-image
    ≈30, seedream-5.0-pro ≈35-67 per image) — still quote before generating; never do cost

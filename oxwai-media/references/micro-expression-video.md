@@ -31,8 +31,9 @@ image (i2v). The catalog is the single source of truth; re-resolve every time.
    check `inputFiles` and `capability` flags), quote the shortlist, at most three options,
    single survivor → the direct confirm question. **The user's pick always wins.**
 2. **Quote stage (询价) — mandatory before anything billable**: one batched
-   `estimate -m a,b[,c]` with the planned `duration`/`resolution` (the default setup is 5 s;
-   eco models are dynamic — report the range and worst case). Server-side pre-hold caliber
+   `estimate -m a,b[,c]` with the planned `duration`/`resolution` (the default setup is
+   5 s @ 480p, `aspect_ratio=16:9` — offer to adjust in the same round; eco models are
+   dynamic — report the range and worst case). Server-side pre-hold caliber
    with the key; labeled local approximation without.
 3. **Adapt to the chosen model's contract**: duration range, resolution tiers, the
    reference-image slot for i2v (e.g. `first_frame_url` / `image` / `reference_image_urls` —
@@ -76,7 +77,9 @@ language consistent within a prompt.
 **Question discipline**: only three decisive ambiguities, asked once (max 3 plain questions):
 ① is there dialogue and what is it (decides the speech block); ② target duration (decides the
 timing table); ③ realistic / anime / 3D (decides the imperfection scale). The ultra-rough tier
-asks none — defaults: no dialogue, 5 s, chest-up close-up, realistic-scale imperfections.
+asks none — defaults: no dialogue, 5 s, `aspect_ratio=16:9`, `resolution=480p`,
+chest-up close-up, realistic-scale imperfections (surface them in the quote round;
+the user can swap any of them there).
 
 ### Default settings (ultra-rough input uses these directly)
 
