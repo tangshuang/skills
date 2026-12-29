@@ -37,9 +37,11 @@ const USAGE = `Usage:
       (with type=, an "eco" marker for -eco models, and the cost range);
       --json prints the compact projection JSON (params contract / modes /
       limits / cost per model). --type filters by the model type (video /
-      image / tts / music / sound / asr / tool / digital_human); omit it
-      (or media) for the whole media catalog. Pricing is not in the
-      projection — quote with 'estimate'.
+      image / tts / music / sound / audio / asr / tool / digital_human) or
+      a tool-surface value (image_tool / video_tool / audio_tool — image,
+      video, audio processing tools), and accepts several comma-separated
+      types (e.g. image,image_tool); omit it (or media) for the whole media
+      catalog. Pricing is not in the projection — quote with 'estimate'.
 
   node oxwai.mjs estimate -m <model>[,<model>...] [-p key=value]... [--params-json <json>]
                           [--max-credits <n>] [--json]
@@ -381,14 +383,43 @@ function fail(err) {
     die(1, `${String(err?.message || err)}${hint ? `\n${hint}` : ''}`);
 }
 
+/** merge one ?type= response into `merged` (models/types/vendors deduped by id / value) */
+function mergeCatalogInto(merged, seen, json) {
+    if (!json || typeof json !== 'object') return;
+    for (const key of ['models', 'types', 'vendors']) {
+        for (const item of Array.isArray(json[key]) ? json[key] : []) {
+            const marker = item && typeof item === 'object'
+                ? `models:${item.id}` : `${key}:${item}`;
+            if (seen.has(marker)) continue;
+            seen.add(marker);
+            merged[key].push(item);
+        }
+    }
+}
+
 async function fetchCatalog(auth = null, type = 'media') {
     if (auth) {
         // client=agent: compact projection (LLM context-sensitive) — pricing tables
         // (ecoChain / costDetail) stripped, UI copy keys dropped, desc monolingual,
         // no top-level series. Pricing goes through `estimate` instead.
-        const json = await request({ path: `/api/v1/models?type=${encodeURIComponent(type)}&client=agent`, auth });
-        if (!(json?.object === 'list' && Array.isArray(json?.data))) return json;
-        process.stderr.write('note: this server does not support ?type=media yet (returned the OpenAI chat list); using the public catalog\n');
+        // A comma-separated --type becomes one request per type, merged and deduped
+        // here — never relying on the server's own comma multi-value syntax (not
+        // every deployment supports it; media overlaps single types, so dedupe
+        // is mandatory). Unknown types degrade to an empty list server-side,
+        // so image_tool on a deployment without surface values adds nothing.
+        const types = type.split(',').map((t) => t.trim()).filter(Boolean);
+        if (!types.length) types.push('media');
+        const merged = { models: [], types: [], vendors: [] };
+        const seen = new Set();
+        for (const t of types) {
+            const json = await request({ path: `/api/v1/models?type=${encodeURIComponent(t)}&client=agent`, auth });
+            if (json?.object === 'list' && Array.isArray(json?.data)) {
+                process.stderr.write('note: this server does not support ?type= yet (returned the OpenAI chat list); using the public catalog\n');
+                return request({ path: '/api/store/models' });
+            }
+            mergeCatalogInto(merged, seen, json);
+        }
+        return merged;
     }
     return request({ path: '/api/store/models' });
 }
@@ -904,8 +935,20 @@ async function cmdModels(flags) {
     const json = unwrapCatalog(await fetchCatalog(apiKey, typeFilter || 'media'));
     if (!apiKey && json && typeof json === 'object') {
         if (Array.isArray(json.models)) {
+            // Surface values (image_tool / video_tool / audio_tool) are not model types —
+            // they match the entry's `surfaces` list instead (public catalog carries it;
+            // tool models are type='tool' + their canvas entry in surfaces).
+            const typeSet = new Set(typeFilter.split(',').map((t) => t.trim()).filter(Boolean));
+            const matchesType = (item) => {
+                if (!item || typeof item !== 'object') return !typeSet.size;
+                if (!typeSet.size) return true;
+                for (const t of typeSet) {
+                    if (item.type === t || (Array.isArray(item.surfaces) && item.surfaces.includes(t))) return true;
+                }
+                return false;
+            };
             json.models = json.models
-                .filter((item) => !typeFilter || item?.type === typeFilter)
+                .filter(matchesType)
                 .map(compactModelForAgent);
         }
         delete json.series;

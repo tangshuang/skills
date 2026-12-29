@@ -5,8 +5,9 @@ The model list is **never hardcoded** — the live catalog is the single source 
 ## Reading the catalog
 
 ```bash
-node scripts/oxwai.mjs models            # quick list, one line per model
-node scripts/oxwai.mjs models --json     # agent projection — ≈10× smaller than the raw catalog; a family dump is readable whole
+node scripts/oxwai.mjs models                          # quick list, one line per model
+node scripts/oxwai.mjs models --type image,image_tool   # family + its processing tools (comma-separated --type)
+node scripts/oxwai.mjs models --json                   # agent projection — ≈10× smaller than the raw catalog; a family dump is readable whole
 node scripts/oxwai.mjs estimate -m <id>[,<id>...] [-p key=value]...   # params-aware quote (pricing is NOT in the projection)
 ```
 
@@ -41,9 +42,19 @@ Text fields (`description`) may be trilingual — `<zh-CN>…</zh-CN><zh-HK>…<
 | Sound effects / audio | `audio` | `false` |
 | Speech-to-text transcription | `asr` | `true` |
 | Digital human | `digital_human` | `true` |
-| Utilities (upscale, remove-background, …) | `tool` | mixed |
+| Utilities (upscale, remove-background, erase, watermark, voice separation) | `tool` | mixed |
 
 The "Typical taskBased" column is only a prior — the entry's `taskBased` field is authoritative. When a request could match several families ("animate this photo" = image-to-video), the family is implied by the output medium described.
+
+**Processing tools and surface values.** `--type` accepts comma-separated values — `models --type image,image_tool` returns the image models plus the image-processing tools (remove-background, erase-image, upscale-image); likewise `video,video_tool` (upscale-video, erase-subtitle, …) and `audio_tool` (separate-voice, …). `image_tool` / `video_tool` / `audio_tool` are **surface** values, not model types: they select the entries surfaced at the canvas tool entries — a tool model's `type` is always `tool`, and a few digital-human entries surface there too (infinitetalk-fast at `image_tool`, lip-sync at `video_tool`), so read each entry's `params` / `inputFiles` before use. The CLI splits a comma-separated `--type` into one request per type and merges the results, so it works whether or not the server supports the comma syntax itself; without a key the public catalog is filtered locally the same way. Tool models take their input in the `inputFiles` slot as a **public https URL** — a base64 data URL is rejected with HTTP 400 (verified on remove-background / erase-image; generation models still accept data URLs), so a local file must be reachable at a URL before a tool can process it.
+
+**Task → tool recipe.** Resolve the tool entry live — `models --type image_tool --json` (API form `GET /api/v1/models?type=image_tool&client=agent`); ids drift, never hardcode — then run it with `gen` (`taskBased` per entry):
+
+| Request | Model | Key params |
+|---|---|---|
+| 去背景 / remove background | `remove-background` | `scene`: `general` / `human` / `product` |
+| 擦除 / erase objects, text, icons | `erase-image` | `scene`: `selected_area_erase` + `area` (normalized {topLeftX, topLeftY, bottomRightX, bottomRightY}) or `maskUrl` (black-white mask, white = erase) · `full_screen_text_erase` (all text, `eraseText` narrows) · `full_screen_icon_erase` |
+| 高清放大 / upscale image | `upscale-image` | read the entry's `params` |
 
 ## Common param shapes
 

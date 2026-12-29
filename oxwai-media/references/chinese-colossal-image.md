@@ -364,7 +364,7 @@ architecture, neon, text or watermarks.
 
 ```bash
 # 1. Quick list for the image shortlist (read contracts per SKILL.md → Phase 1)
-node scripts/oxwai.mjs models --type image   # image entries with cost ranges
+node scripts/oxwai.mjs models --type image,image_tool   # image entries + image-processing tools, with cost ranges
 
 # 2. Quote — batched over the shortlist at the planned params
 node scripts/oxwai.mjs estimate -m <a>,<b>,<c> -p aspect_ratio=9:16 -p resolution=1K
@@ -390,3 +390,4 @@ Notes:
 - Quotes inside the prompt: pass via `--params-json '{"prompt": "...", "aspect_ratio": "9:16"}'` when shell quoting gets hairy.
 - Exactly one image is generated per request, from the single prompt. Only a requested variant set produces more prompts, and each of them is its own quoted, gated generation. If the image drifts (miniature / cyber / European pastiche), diagnose via the failure table, fix the prompt, and regenerate — a regeneration is a new paid call, so it passes the generation gate too.
 - The aspect ratio is the slot value — 9:16 unless the user set one in the round.
+- Post-processing a delivered image — 去背景 / 擦除 / 高清放大 — resolves the tool entry live from the step-1 pull (`--type image,image_tool` includes the `?type=image_tool&client=agent` entries; the full recipe is in [models.md](models.md)): **去背景 → `remove-background`** (`scene`: general / human / product), **擦除 → `erase-image`** (`scene`: `selected_area_erase` + `area` normalized coords or `maskUrl` mask / `full_screen_text_erase`), 高清放大 → `upscale-image`. Each is its own quoted paid call (`gen` — `taskBased` per entry; the image goes in the entry's `inputFiles` slot as a **public https URL** — tool models reject a base64 data URL with HTTP 400, unlike generation models, so a local file must be hosted at a URL first), under the image family's consent default and only when the user asks for that processing.

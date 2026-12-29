@@ -10,7 +10,7 @@ Write the compiled prompt in the user's language — Chinese and English both wo
 
 ## Model resolution (eco first, fuzzy-matched against the live catalog)
 
-**The catalog is the single source of truth and ids drift — re-resolve every time; never hardcode.** Find the rows whose id contains `kling` in the quick list (`models --type video`; series grouping is not in the agent projection), then verify the matched entries' `params` / `capability` / `limits` (SKILL.md → Phase 1).
+**The catalog is the single source of truth and ids drift — re-resolve every time; never hardcode.** Find the rows whose id contains `kling` in the quick list (`models --type video,video_tool`; series grouping is not in the agent projection), then verify the matched entries' `params` / `capability` / `limits` (SKILL.md → Phase 1).
 
 Resolution rules, in order:
 

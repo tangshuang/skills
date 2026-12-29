@@ -318,7 +318,7 @@ Intent mapping: user's original "awkward but polite smile" → decomposed into t
 
 ```bash
 # 1. Quick list for the video shortlist (read contracts per SKILL.md → Phase 1)
-node scripts/oxwai.mjs models --type video   # video entries with cost ranges
+node scripts/oxwai.mjs models --type video,video_tool   # video entries + video-processing tools, with cost ranges
 
 # 2. Quote — batched over the shortlist at the planned params
 node scripts/oxwai.mjs estimate -m <a>,<b> -p aspect_ratio=16:9 -p resolution=480p -p duration=5

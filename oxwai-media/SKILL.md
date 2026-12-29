@@ -1,11 +1,11 @@
 ---
 name: oxwai-media
-description: Generate AI media through the Oxwai open API with a single API key — images (text- and image-to-image), videos (text- and image-to-video), TTS voiceovers, music, and sound effects, billed in credits. Use whenever the user asks to generate or edit an image, create or animate a video, synthesize speech or a soundtrack, even when no model is named, and also to pick a model or quote the credit cost. Triggers include 生成图片, 画一张, 文生视频, 图生视频, 配音, 配乐, 用哪个模型, generate an image, make a video, text to video, text to speech, estimate cost. Specialized flows with their own reference — Kling anime-combat video (可灵打斗, kling, 动漫打斗, 二次元打斗, 作画, anime fight, sakuga), Chinese colossal-aesthetic image (中式巨物, 巨物美学, 天宫, 奇观, 巨构, colossal, megalophobia), cinematic portrait image (人像, 写真, 电影感人像, 胶片感, 人像摄影, 女性人像, 新中式, 江南人像, 洛丽塔, 锁脸, portrait, cinematic portrait, film portrait, female portrait), and facial micro-expression video (微表情, 口型, 唇形同步, 假笑, micro-expression, facial expression, lip sync, stiff face).
+description: Generate AI media through the Oxwai open API with a single API key — images (text- and image-to-image), videos (text- and image-to-video), TTS voiceovers, music, and sound effects, plus media post-processing tools (remove background, erase unwanted parts, upscale, invisible watermark), billed in credits. Use whenever the user asks to generate or edit an image, create or animate a video, synthesize speech or a soundtrack, or process an existing image / video / audio — remove background, erase objects, upscale — even when no model is named, and also to pick a model or quote the credit cost. Triggers include 生成图片, 画一张, 文生视频, 图生视频, 配音, 配乐, 去背景, 抠图, 智能擦除, 去水印, 高清放大, 图片放大, 用哪个模型, generate an image, make a video, text to video, text to speech, remove background, erase objects, upscale image, estimate cost. Specialized flows with their own reference — Kling anime-combat video (可灵打斗, kling, 动漫打斗, 二次元打斗, 作画, anime fight, sakuga), Chinese colossal-aesthetic image (中式巨物, 巨物美学, 天宫, 奇观, 巨构, colossal, megalophobia), cinematic portrait image (人像, 写真, 电影感人像, 胶片感, 人像摄影, 女性人像, 新中式, 江南人像, 洛丽塔, 锁脸, portrait, cinematic portrait, film portrait, female portrait), and facial micro-expression video (微表情, 口型, 唇形同步, 假笑, micro-expression, facial expression, lip sync, stiff face).
 ---
 
 # Oxwai Media
 
-One API key, all media generation: images (text-to-image, image-to-image), video (text-to-video, image-to-video, async task-based), TTS, music, and sound effects. Usage-based billing in credits. Nothing is stored server-side — outputs are downloaded to local files immediately.
+One API key, all media generation: images (text-to-image, image-to-image), video (text-to-video, image-to-video, async task-based), TTS, music, and sound effects — plus post-processing tools (remove background, erase, upscale, invisible watermark) in the same catalog. Usage-based billing in credits. Nothing is stored server-side — outputs are downloaded to local files immediately.
 
 ## Language — hard constraint
 
@@ -42,7 +42,7 @@ Never ask the user for something the request, the saved preferences, the catalog
 
 1. **Key.** `OXWAI_MEDIA_API_KEY` missing → ask for it now; the only question allowed before the ask round.
 2. **Saved default.** `~/.oxwai-media/preferences.json` (Windows `%USERPROFILE%\.oxwai-media\`) holds a confirmed plan for this media family → verify the id is still in the catalog, reuse it, say so in one line, and drop the model menu. Id gone → say so and select afresh.
-3. **Catalog.** `models --type <family>` gives the quick list. For each shortlisted model read its contract — `params` (the parameter contract), `capability`, `modes`, `inputFiles`, `limits`, `taskBased` — from `models --json`: the CLI requests the **agent projection** (`client=agent`: pricing tables and UI copy stripped, desc monolingual — ≈10× smaller), so a family dump (video ≈ tens of KB) is readable whole; a full-catalog dump still warrants write-to-file + extract. Pricing is NOT in the projection — quote via `estimate`, never from the catalog. Field reference: [references/models.md](references/models.md).
+3. **Catalog.** `models --type <family>` gives the quick list — comma-separated types combine (`image,image_tool` = image models + image-processing tools, likewise `video,video_tool`, `audio_tool`; a 去背景 request resolves `remove-background` and an erase request `erase-image` from the same `?type=image_tool&client=agent` query — recipe in [references/models.md](references/models.md)). For each shortlisted model read its contract — `params` (the parameter contract), `capability`, `modes`, `inputFiles`, `limits`, `taskBased` — from `models --json`: the CLI requests the **agent projection** (`client=agent`: pricing tables and UI copy stripped, desc monolingual — ≈10× smaller), so a family dump (video ≈ tens of KB) is readable whole; a full-catalog dump still warrants write-to-file + extract. Pricing is NOT in the projection — quote via `estimate`, never from the catalog. Field reference: [references/models.md](references/models.md).
 4. **Slots.** Take every value the request states (model, style, ratio, resolution, duration, count, reference files, budget …) and fill the rest from the table:
 
    | Slot | Image | Video | Audio (TTS / music / sound) |
@@ -92,7 +92,7 @@ Reply with your picks — e.g. "1, switch to 16:9, cap 100". Nothing is generate
 A paid call — `gen` or `task` without `--dry-run` — spends credits the moment it runs, and nothing un-spends them. So a paid call runs only on **consent for the exact plan on the table: model · params · count · estimate, all already shown to the user**. The free commands — `models`, `estimate`, `--dry-run` — are never gated. Consent resolves in this order:
 
 1. **Explicit preference, else the family default.** `~/.oxwai-media/preferences.json` ([references/model-selection.md](references/model-selection.md)) can switch any family's gate in either direction — `defaults.<family>.autoGenerate`, else the top-level `autoGenerate`, else the family default — written only on the user's explicit request. The **family defaults**:
-   - **ON — generate immediately, no confirmation: image and audio** (`image`, `tts`, `music`, `audio`). A generation brief delivers the prompt, states the ★ plan (cheapest-capable model · params · count · estimate) in one line, and executes in the same turn. Consent covers generation briefs only — a question about models or cost still gets the listing alone, and a vague plural still plans 1 output, disclosed in the plan line.
+   - **ON — generate immediately, no confirmation: image and audio** (`image`, `tts`, `music`, `audio`). A processing-tool run the user asks for (remove-background / erase / upscale on an image, voice separation on audio) follows the family of its input — image tools under this image default, video tools (upscale-video, erase-subtitle) under the video default below. A generation brief delivers the prompt, states the ★ plan (cheapest-capable model · params · count · estimate) in one line, and executes in the same turn. Consent covers generation briefs only — a question about models or cost still gets the listing alone, and a vague plural still plans 1 output, disclosed in the plan line.
    - **OFF — confirmation required: video and digital human.** The ask round above, then the 「开始生成」 marker (steps 2–5).
    - The explicit preference wins either way — 「图片生成前也先问我」 gates images too; 「视频不用确认，直接生成」 lifts the video gate. With consent on, an estimate above `autoGenerateMaxCredits` (when set) still goes back through the gate.
    - **Never covered by family consent: a confirmed 4K / 8K size plan** (Phase 1 → Slots, K-words rule) — a firm size reading is its own blocking question, the K-tier quoted against the default and waited for. The yes settles the resolution: image / audio (consent on) generate right away; video / digital human re-quote at the tier and pass the marker gate.
@@ -134,10 +134,11 @@ For an `-eco` model, `--max-credits <n>` excludes the channels priced above the 
 
 ```bash
 # List models. Default: one line per model — type=, eco marker, cost range.
-# --type <video|image|tts|...> filters by family; --json = the agent projection (client=agent:
-# pricing tables / UI copy stripped, desc monolingual) — the params contract without the bulk.
-# Pricing is not in the projection: quote with `estimate`.
-node scripts/oxwai.mjs models [--type <t>] [--json]
+# --type <video|image|tts|...> filters by family, comma-separated to combine (image,image_tool =
+# image models + image-processing tools; image_tool / video_tool / audio_tool select tool entries);
+# --json = the agent projection (client=agent: pricing tables / UI copy stripped, desc monolingual)
+# — the params contract without the bulk. Pricing is not in the projection: quote with `estimate`.
+node scripts/oxwai.mjs models [--type <t>[,<t>...]] [--json]
 
 # Quote the planned submission — free, server-side, pre-hold caliber; several models in one call
 # (an unpriceable one returns {model, error} without blocking the rest); --max-credits pre-checks the eco ceiling

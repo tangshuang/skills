@@ -4,7 +4,8 @@
 Feature-equivalent sibling of oxwai.mjs — same commands, flags, output
 format and exit codes. Use whichever runtime the machine has.
 
-  models [--type <t>] [--json]        list media models (optionally filtered by type)
+  models [--type <t>] [--json]        list media models (filtered by type; comma-
+                                      separated types allowed, e.g. image,image_tool)
   estimate -m <model>[,<model>...]    estimate the credits cost of the planned
                                       submission (server-side, pre-hold caliber;
                                       local approximation without an API key)
@@ -473,17 +474,40 @@ def unwrap_envelope(payload):
     return payload
 
 
+def _merge_catalog_into(merged, seen, payload):
+    """把一次 ?type= 响应并入 merged（models/types/vendors 按 id / 值去重）。"""
+    if not isinstance(payload, dict):
+        return
+    for key in ('models', 'types', 'vendors'):
+        for item in payload.get(key) or []:
+            marker = (f'models:{item.get("id")}' if isinstance(item, dict)
+                      else f'{key}:{item}')
+            if marker in seen:
+                continue
+            seen.add(marker)
+            merged[key].append(item)
+
+
 def fetch_catalog(auth=None, type_='media'):
     if auth:
         # type 值为字母数字（media/video/image/…），无需 URL 编码。
         # client=agent：压缩投影（LLM 上下文敏感）——剔除询价表（ecoChain / costDetail）
         # 与 UI 文案键、desc 单语化、不输出 series；询价走 estimate 命令。
-        payload = request(f'/api/v1/models?type={type_}&client=agent', auth=auth, timeout=30)
-        if not (isinstance(payload, dict) and payload.get('object') == 'list'
-                and isinstance(payload.get('data'), list)):
-            return payload
-        sys.stderr.write('note: this server does not support ?type=media yet '
-                         '(returned the OpenAI chat list); using the public catalog\n')
+        # 逗号分隔的 --type 拆成每类型一次请求，客户端合并去重——不依赖服务端
+        # 是否已支持逗号多值语法（media 与单类型有重叠，故必须去重；未知类型
+        # 服务端返回空清单，image_tool 在未部署 surfaces 值的环境下不增不减）。
+        types = [t.strip() for t in type_.split(',') if t.strip()] or ['media']
+        merged = {'models': [], 'types': [], 'vendors': []}
+        seen = set()
+        for t in types:
+            payload = request(f'/api/v1/models?type={t}&client=agent', auth=auth, timeout=30)
+            if isinstance(payload, dict) and payload.get('object') == 'list' \
+                    and isinstance(payload.get('data'), list):
+                sys.stderr.write('note: this server does not support ?type= yet '
+                                 '(returned the OpenAI chat list); using the public catalog\n')
+                return request('/api/store/models', timeout=30)
+            _merge_catalog_into(merged, seen, payload)
+        return merged
     return request('/api/store/models', timeout=30)
 
 
@@ -769,6 +793,14 @@ def cmd_estimate(args):
         log('(local approximation — set the API key for the server-side estimate)')
 
 
+def _matches_type(item, type_set):
+    """筛选词命中：模型 type（image/video/…）或 surfaces 值（image_tool 等）。"""
+    for t in type_set:
+        if item.get('type') == t or t in (item.get('surfaces') or []):
+            return True
+    return False
+
+
 def cmd_models(args):
     # With a key, the authenticated v1 catalog (already client=agent compacted and
     # type-filtered server-side); without one, the public catalog — apply the same
@@ -779,10 +811,14 @@ def cmd_models(args):
     if not key and isinstance(payload, dict):
         models = payload.get('models')
         if isinstance(models, list):
+            # 筛选词可为模型 type（image/video/…）或 surfaces 值（image_tool /
+            # video_tool / audio_tool —— 画布工具入口，匹配条目的 surfaces 列表；
+            # 工具模型 type 恒 'tool'，公开目录携带 surfaces 字段）。
+            type_set = {t.strip() for t in type_filter.split(',') if t.strip()}
             payload = {**payload, 'models': [
                 compact_model_for_agent(m)
                 for m in models
-                if isinstance(m, dict) and (not type_filter or m.get('type') == type_filter)
+                if isinstance(m, dict) and (not type_set or _matches_type(m, type_set))
             ]}
         payload.pop('series', None)
     if args.json:
@@ -949,8 +985,11 @@ def build_parser():
                                               '(filter by --type when given)')
     p_models.add_argument('--json', action='store_true', help='print the agent projection catalog JSON (compact, single line)')
     p_models.add_argument('--type', default=None,
-                       help='filter by model type: video / image / tts / music / sound / asr / '
-                            'tool / digital_human (omit or "media" for the whole media catalog)')
+                       help='filter by model type: video / image / tts / music / sound / audio / '
+                            'asr / tool / digital_human, or a tool-surface value image_tool / '
+                            'video_tool / audio_tool (image, video, audio processing tools); '
+                            'comma-separated to combine (e.g. image,image_tool) '
+                            '(omit or "media" for the whole media catalog)')
 
     p_est = sub.add_parser('estimate', help='estimate the credits cost of the planned submission '
                                             '(server-side, pre-hold caliber; local approximation without a key)')

@@ -254,7 +254,7 @@ Photorealistic film portrait under a timber rose arbor blooming with blush and i
 
 ```bash
 # 1. Quick list for the image shortlist (read contracts per SKILL.md → Phase 1)
-node scripts/oxwai.mjs models --type image   # image entries with cost ranges
+node scripts/oxwai.mjs models --type image,image_tool   # image entries + image-processing tools, with cost ranges
 
 # 2. Quote — batched over the shortlist at the planned params
 node scripts/oxwai.mjs estimate -m <a>,<b>,<c> -p aspect_ratio=9:16 -p resolution=1K
@@ -282,3 +282,4 @@ Notes:
 - Prompt length: stay within the chosen entry's advertised cap — compress prose, never truncate. Quotes inside the prompt: pass via `--params-json '{"prompt": "…", "aspect_ratio": "9:16"}'` when shell quoting gets hairy.
 - Exactly one image per request. A serial set compiles N prompts and runs N single-output calls, one after another, each quoted and gated up front as one plan. If the portrait drifts (plastic face / stiff stance / warped smile), diagnose via the failure table, fix the prompt, regenerate — a regeneration is a new paid call and passes the generation gate too. For plastic / campaign-ad gloss, run the realism pass first; an eco fast tier may bias toward smoothing, so disclose that trade-off when it is selected.
 - The aspect ratio is the slot value — 9:16 unless the user set one in the round.
+- Post-processing a delivered image — 去背景 / 擦除 / 高清放大 — resolves the tool entry live from the step-1 pull (`--type image,image_tool` includes the `?type=image_tool&client=agent` entries; the full recipe is in [models.md](models.md)): **去背景 → `remove-background`** (`scene`: general / human / product), **擦除 → `erase-image`** (`scene`: `selected_area_erase` + `area` normalized coords or `maskUrl` mask / `full_screen_text_erase`), 高清放大 → `upscale-image`. Each is its own quoted paid call (`gen` — `taskBased` per entry; the image goes in the entry's `inputFiles` slot as a **public https URL** — tool models reject a base64 data URL with HTTP 400, unlike generation models, so a local file must be hosted at a URL first), under the image family's consent default and only when the user asks for that processing.
