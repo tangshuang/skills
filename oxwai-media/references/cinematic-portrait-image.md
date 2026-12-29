@@ -85,13 +85,13 @@ Four slots, one entry each, finishes named (matte / satin / gloss / shimmer); co
 
 | Slot | Vocabulary |
 |---|---|
-| Skin finish | `luminous warm-porcelain skin` · `soft matte-cream complexion` · `translucent creamy skin` · `velvety warm-ivory skin` · `authentic subtle skin texture` (the anti-plastic baseline) |
+| Skin finish | `natural skin with visible pores` · `soft matte complexion with faint under-eye texture` · `real skin with natural micro-blemishes and slight color variation` · `authentic subtle skin texture` (minimum baseline, not a license to smooth) |
 | Cheek | `peachy-apricot cheek flush` · `strawberry-milk blush swept high under the eyes` · `rosy winter cheeks` |
 | Eyes | `soft apricot-peach matte eyeshadow` · `warm light-brown matte shadow` · `soft tea-brown gradient shadow` · `lilac-shimmer eyeshadow` · `soft brown tightliner` · `subtle lower-lid shimmer / natural lower-lid definition` |
 | Lashes | `delicate lower lashes` · `wispy curled lashes` · `crisp separated lashes` · `naturally curled lashes` |
 | Lips | `dusty-rose satin lips` · `creamy rose-nude satin lips` · `peach-jelly glossy lips` · `glossy sakura-pink lips` · `nude-pink gloss lips` · `rosewood satin lips` · `vintage rosewood satin lips` |
 
-The natural look is also legitimate: `authentic subtle skin texture, clean balanced natural skin tones, minimal makeup` — beauty words must never drift into skin smoothing; the plastic face is the failure this vocabulary exists to prevent.
+The natural look is also legitimate: `visible pores, faint under-eye texture, natural micro-blemishes, clean balanced skin tones, minimal makeup, no beauty smoothing` — beauty words must never drift into skin smoothing; the plastic face is the failure this vocabulary exists to prevent.
 
 ### Full-length & proportion control
 
@@ -103,8 +103,28 @@ When the frame is full-body, add the proportion recipe before the lens clause: `
 2. **Real-scene sources.** The key light must exist in the scene — window, lantern, neon, snow bounce, table lamp; warm practical light keys the face, cold light rims or haloes behind.
 3. **Touch-point details.** One or two micro-interactions between body and world — `delicate snowflakes resting on her lashes and cream wool scarf`, steam over a teacup rim, wind lifting hair strands, tiny golden osmanthus blossoms resting on her dark hair and shoulder. The touch point is the evidence that this moment existed.
 4. **Three-layer depth** (optional, advanced): foreground blur (flower branch, glass, rain-beaded window) → subject → background bokeh; scene lights stay in the background as soft orbs.
-5. **Skin authenticity.** `authentic subtle skin texture`, `clean balanced natural skin tones` — explicit real-skin wording resists the airbrushed-plastic drift.
+5. **Skin authenticity.** Write evidence, not a slogan: `visible pores`, `faint under-eye texture`, `natural micro-blemishes`, `slight facial asymmetry`, `no beauty smoothing`. One or two natural marks are enough; do not turn the face into a defect list.
 6. **Air** (matched to emotion): thin mist, floating dust (`subtle dust motes` in a lattice-window beam), fine rain, halation — atmosphere builds spatial layering.
+
+### Realism pass (mandatory for photographic portraits)
+
+After the seven segments compile, run the prompt through a realism pass. The target is "a photograph that happened", not "a beauty campaign": imperfect evidence — skin, hair, cloth, light, and timing — is what separates cinema realism from a polished ad render.
+
+**Register.** For realism-critical portraits, open with a candid documentary frame before the seven-segment body: `Photorealistic candid editorial photograph, shot on a full-frame camera, 85mm lens at f/2, documentary framing.` Use `cinematic` for mood or grading, not as a substitute for a lived moment.
+
+**Evidence stack.** Add only as much imperfection as the frame needs — usually two to four phrases across these layers:
+
+| Layer | Concrete evidence |
+|---|---|
+| Skin | `visible pores`, `faint under-eye texture`, `natural micro-blemishes`, `slight facial asymmetry`, `natural color variation` |
+| Hair | `stray strands`, `flyaways`, `wind-loosened hair`, `hair caught on a collar` |
+| Wardrobe | `fabric weave`, `pressure creases at the elbow`, `natural wrinkles near the buttons`, `slight shoulder asymmetry` |
+| Pose | `caught mid-stride`, `weight shifted`, `jaw relaxed`, `not posing`, `glancing briefly past the camera` |
+| Light | `mixed cold and warm practical light`, `specular catch on skin or metal`, `subtle lens falloff`, `fine organic grain` |
+
+**Ad-speak ban.** Avoid `flawless`, `porcelain`, `doll-like`, `perfect skin`, `luxury beauty`, `studio glamour`, and similar campaign wording. `elegant`, `high-end`, or `couture` may describe wardrobe or mood, but never replace the realism evidence. Use `no beauty smoothing` at most once; do not pile negative instructions.
+
+**Failure escalation.** If the result still reads plastic or wax-like, diagnose in this order: remove ad-glamour vocabulary → add mixed directional light and hair/cloth imperfection → switch from a fast eco tier to a photo-grade non-eco model. A model change is a new quoted, gated plan.
 
 ### Face-lock mode (reference photo)
 
@@ -179,7 +199,7 @@ Age is stated, not implied — a "58-year-old executive" never gets a 30-year-ol
 | Mirror contradictions | unspecified mirror logic | state what the mirror reflects and its orientation |
 | Vacant background | city-name-only scene | write the visible corner's concrete objects |
 | Flat gray phone-camera look | missing segment 7 | add focal length + film stock + grain; write the bokeh's content |
-| Plastic / wax skin | beauty-word drift, no skin baseline | `authentic subtle skin texture`, `clean balanced natural skin tones`; finishes not smoothing |
+| Plastic / wax skin / campaign-ad gloss | studio-glamour wording, generic skin baseline, or an eco fast tier smoothing the frame | run the realism pass: candid documentary framing, mixed directional light, visible pores + faint under-eye texture + natural micro-blemishes, stray hair, pressure creases; if it persists, switch to a photo-grade non-eco model and re-quote/gate |
 | Stretched legs, floating feet | full-length without proportion control | the proportion recipe + floor space + crop-line rule |
 | Two emotions fighting | no unified emotion | pick one concrete emotion; let stance, light, weather, grade serve it |
 
@@ -194,6 +214,7 @@ Age is stated, not implied — a "58-year-old executive" never gets a 30-year-ol
 - [ ] Scene is a visible corner, not a place name; light has direction + warmth + landing point from a real in-scene source?
 - [ ] Focal length + film stock close the prompt and match the scene's light; bokeh content written?
 - [ ] Unified emotion holds; at least one touch-point detail; skin authenticity stated?
+- [ ] Realism pass applied for photographic portraits — candid register, 2–4 skin / hair / cloth evidence details, mixed light, no ad-speak or smoothing?
 - [ ] Full-length frames carry the proportion recipe and respect the crop-line rule?
 - [ ] No quality tags (8K / masterpiece / best quality / 超高清) anywhere?
 - [ ] One self-sufficient paragraph in a code block, in the user's language; Chinese terms (马面裙 / 油纸伞 / 团扇 …) kept as characters in both language versions?
@@ -208,6 +229,12 @@ Photorealistic cinematic film portrait in gentle rain: seated gracefully near th
 
 ### Example 2 | 玫瑰花廊 (tea-party register · full-length proportion recipe · 85mm · 9:16)
 
+```
+
+### Example 3 | CBD dusk candid (modern urban · realism pass · 85mm · 9:16)
+
+```
+Photorealistic candid editorial photograph, shot on a full-frame camera, 85mm lens at f/2, documentary framing. A young East Asian adult woman in a dark charcoal tailored wool suit and ivory silk shirt walks through a modern CBD lobby at dusk. Caught mid-stride, she holds a charcoal cashmere coat over her forearm and glances briefly past the camera with calm authority, jaw relaxed, lips lightly pressed, not posing. Her skin has visible pores, faint under-eye texture, natural micro-blemishes, and no beauty smoothing; a few stray strands of black hair are loosened by wind. The wool suit shows real fabric weave, pressure creases at the elbow, and slight shoulder asymmetry, while the silk shirt has natural wrinkles near the buttons; a steel watch catches mixed light. Cold blue dusk enters through floor-to-ceiling glass, and warm amber lobby lamps light one side of her face; marble floor and distant glass doors blur into real reflections. Kodak Portra 400 tones, fine organic grain, subtle lens falloff, slightly imperfect candid timing.
 ```
 Photorealistic film portrait under a timber rose arbor blooming with blush and ivory blossoms outside a vintage garden villa, warm spring afternoon sunlight filtering through leaves onto her hem: a full-length slightly low waist-level shot capturing natural tall slender proportions, balanced 7.5-head body ratio with naturally long slender calves and proper anatomical knee-to-ankle length, clear floor space below her shoes. A young East Asian woman with delicate slim natural shoulders rests an open ivory scalloped-lace parasol against her shoulder while lifting one skirt corner with the other hand and a gentle smile, looking brightly toward the lens; wearing luminous warm-porcelain skin with authentic subtle texture, soft apricot-peach matte eyeshadow, delicate lower lashes, and dusty-rose satin lips; dressed in a cream French-rose cotton-sateen high-waist OP with a square lace collar and ruched puff sleeves, ivory jacquard over-knee socks, and caramel-brown vintage Mary Janes, styled with a braided lace straw bonnet and a pearl strand choker; tactile cotton-sateen weave catching the warm side light, shot on an 85mm f/1.4 lens on Kodak Portra 400 film with fine organic grain.
 ```
@@ -246,5 +273,5 @@ Notes:
 
 - `--dry-run` first, and the command by `taskBased` (`gen` for sync entries, `task` for task-based ones) — SKILL.md → Phase 3.
 - Prompt length: stay within the chosen entry's advertised cap — compress prose, never truncate. Quotes inside the prompt: pass via `--params-json '{"prompt": "…", "aspect_ratio": "9:16"}'` when shell quoting gets hairy.
-- Exactly one image per request. A serial set compiles N prompts and runs N single-output calls, one after another, each quoted and gated up front as one plan. If the portrait drifts (plastic face / stiff stance / warped smile), diagnose via the failure table, fix the prompt, regenerate — a regeneration is a new paid call and passes the generation gate too.
+- Exactly one image per request. A serial set compiles N prompts and runs N single-output calls, one after another, each quoted and gated up front as one plan. If the portrait drifts (plastic face / stiff stance / warped smile), diagnose via the failure table, fix the prompt, regenerate — a regeneration is a new paid call and passes the generation gate too. For plastic / campaign-ad gloss, run the realism pass first; an eco fast tier may bias toward smoothing, so disclose that trade-off when it is selected.
 - The aspect ratio is the slot value — 9:16 unless the user set one in the round.
