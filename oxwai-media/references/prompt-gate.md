@@ -12,13 +12,13 @@ Whatever the family or flow, the deliverable is **one prompt in a fenced code bl
 | Examples | "一只橘猫在雨后的霓虹小巷里慢走，手持镜头跟拍，赛博朋克色调" · "close-up of a barista's hands, morning window light, 35mm film look" | "帮我做个酷炫的产品宣传视频" · "来张高级感一点的海报" · "生成一段猫咪跳舞的视频" |
 | Also ready | An edit-mode instruction that names what changes; a reference/i2v request that describes the motion; a prompt the user explicitly pasted as final | Business goals mixed with no visuals ("要能吸引年轻女性下单"); a whole story/novel pasted for a 5-second clip (wrong altitude — compress it) |
 
-Borderline: short but filmable → treat as ready. Rich but aimed at the wrong medium or length → gate. When the user has already stated "just generate it, don't ask" / "直接生成，别问我" (this session), skip this prompt gate — make tasteful choices yourself and list them — but the generation gate in SKILL.md still applies. A ready prompt with no style stated still gets the medium lock as its first clause; a prompt that already names a style keeps it.
+Borderline: short but filmable → treat as ready. Rich but aimed at the wrong medium or length → gate. When the user has already stated "just generate it, don't ask" / "直接生成，别问我" (this session), skip this prompt gate — make tasteful choices yourself and list them — but the generation gate in SKILL.md still applies wherever the family asks (video / digital human, or a family switched to confirming). For an image / audio brief under the family consent default (on), that skip is the standing behavior: draft, disclose, generate. A ready prompt with no style stated still gets the medium lock as its first clause; a prompt that already names a style keeps it.
 
 ## Gate procedure (single round)
 
 1. Say in one line, in the user's language, why the current text won't map directly onto the model ("this brief is still conceptual — generating it as-is gives uncontrollable results").
 2. Propose **one** concrete rewrite in the user's language — in a fenced code block, composed for the planned ratio — following the family patterns below and the target model's prompt contract. It goes into block ③ of the ask round (SKILL.md → Phase 2), next to the param plan ② and the model quote ①, so the user answers everything at once.
-3. The round's closing line already invites changes. Iterate at most twice on feedback; then present the latest version as final and wait for the go-ahead — never loop forever, and never generate a revision the user has not seen.
+3. The round's closing line already invites changes. Iterate at most twice on feedback; then present the latest version as final and wait for the go-ahead — never loop forever, and never generate a revision the user has not seen. **Ending by family consent**: an image / audio brief (consent on by default) delivers the rewrite with the one-line ★ plan and generates immediately; only consent-off families (video / digital human, or a family switched to confirming) wait for the marker (SKILL.md → The generation gate).
 
 ## Rewrite patterns per family
 

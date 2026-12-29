@@ -8,8 +8,9 @@ Routed from SKILL.md (Specialized flows) for a **high-quality photographic portr
 
 ## Interaction — flow-specific points
 
-The SKILL.md protocol applies as is (collect → one ask round → execute). **Model choice is fully open — the methodology is engine-agnostic**: the compiled paragraph drops into any mainstream image model, and the user's pick always wins. On top of the protocol:
+The SKILL.md protocol applies as is (collect → quote → execute). **Model choice is fully open — the methodology is engine-agnostic**: the compiled paragraph drops into any mainstream image model, and the user's pick always wins. On top of the protocol:
 
+- **Ask round vs. auto-consent.** The image family's consent default is **on** (SKILL.md → The generation gate): a generation brief delivers the one prompt, states the ★ plan (cheapest-capable model · params · count · estimate) in one line, and generates in the same turn. The ask round happens only when the user asks about models / cost / options, or when they switched the image family to confirming — the round-referenced bullets below assume that case.
 - **Input slot.** Face-lock mode needs an image input slot — check `inputFiles` when shortlisting (`image` on most entries).
 - **Defaults.** `aspect_ratio=9:16` + 1K (a portrait brief; swap to 4:5 / 3:4 / 1:1 or a 16:9 environmental portrait in the round when the intent says so). Photorealistic photography is both the SKILL.md default and this flow's native register — the compiled prompt opens with the photographic medium lock and closes with lens + film.
 - **Prompt capacity.** A compiled prompt naturally runs 60–120 English words (≈100–220 CJK chars): the compact cinematic register sits at 60–90, the fashion / beauty register at 90–120. Target the chosen model's `params.prompt.desc` cap — compress prose, never truncate. No declared cap → compile at full length (SKILL.md → Important rules).
@@ -215,7 +216,7 @@ Photorealistic film portrait under a timber rose arbor blooming with blush and i
 
 ## Generation path (oxwai commands)
 
-**Flow: collect (SKILL.md → Phase 1) → one ask round → `gen --dry-run` → generate — one prompt, one image.** `<model>` below is whatever the user chose; shortlist ids are placeholders — take candidates from the live list each time, never from this example.
+**Flow: collect (SKILL.md → Phase 1) → quote → `gen --dry-run` → generate — one prompt, one image, under the image family's consent default (on) with the ★ plan stated in one line; the ask round happens only when the user asks about models / cost / options or switched the image family to confirming.** `<model>` below is whatever the user chose (the ★ cheapest-capable pick by default); shortlist ids are placeholders — take candidates from the live list each time, never from this example.
 
 ```bash
 # 1. Quick list for the image shortlist (read contracts per SKILL.md → Phase 1)

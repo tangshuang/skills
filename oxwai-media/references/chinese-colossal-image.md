@@ -8,7 +8,9 @@ Routed from SKILL.md (Specialized flows) for a **Chinese colossal-aesthetic stil
 
 ## Interaction — flow-specific points
 
-The SKILL.md protocol applies as is (collect → one ask round → execute). **Model choice is fully open — the methodology is engine-agnostic**: any image model can render it, and the user's pick always wins. On top of the protocol:
+The SKILL.md protocol applies as is (collect → quote → execute). **Model choice is fully open — the methodology is engine-agnostic**: any image model can render it, and the user's pick always wins. On top of the protocol:
+
+- **Ask round vs. auto-consent.** The image family's consent default is **on** (SKILL.md → The generation gate): a generation brief delivers the one prompt, states the ★ plan (cheapest-capable model · params · count · estimate) in one line, and generates in the same turn. The ask round happens only when the user asks about models / cost / options, or when they switched the image family to confirming — the round-referenced bullets below assume that case.
 
 - **Input slot.** Reference-image input needs an image input slot — check `inputFiles` when shortlisting (`image` on most entries, `image_urls` on minimax-h3-image).
 - **Prompt capacity.** The methodology's medium is a long paragraph (a compiled prompt naturally runs 250-350 CJK chars or 400-600 EN words). Target the chosen model's `params.prompt.desc` cap — e.g. seedream's ≤300 CJK / 600 EN words — compress prose, never truncate. No declared cap → compile at full length (SKILL.md → Important rules). A smaller catalog cap is a mismatch worth one line in the round (hard compression to a sparse sketch, or a roomier model).
@@ -358,7 +360,7 @@ architecture, neon, text or watermarks.
 
 ## Generation path (oxwai commands)
 
-**Flow: collect (SKILL.md → Phase 1) → one ask round → `gen --dry-run` (or `task` for a task-based entry) → generate — one prompt, one image.** `<model>` below is whatever the user chose; the shortlist ids are placeholders — take candidates from the live list each time, never from this example.
+**Flow: collect (SKILL.md → Phase 1) → quote → `gen --dry-run` (or `task` for a task-based entry) → generate — one prompt, one image, under the image family's consent default (on) with the ★ plan stated in one line; the ask round happens only when the user asks about models / cost / options or switched the image family to confirming.** `<model>` below is whatever the user chose (the ★ cheapest-capable pick by default); the shortlist ids are placeholders — take candidates from the live list each time, never from this example.
 
 ```bash
 # 1. Quick list for the image shortlist (read contracts per SKILL.md → Phase 1)
