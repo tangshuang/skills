@@ -1,6 +1,6 @@
 ---
 name: oxwai-media
-description: Generate AI media through the Oxwai open API with a single API key — images (text- and image-to-image), videos (text- and image-to-video), TTS voiceovers, music, and sound effects, plus media post-processing tools (remove background, erase unwanted parts, upscale, invisible watermark), billed in credits. Use whenever the user asks to generate or edit an image, create or animate a video, synthesize speech or a soundtrack, or process an existing image / video / audio — remove background, erase objects, upscale — even when no model is named, and also to pick a model or quote the credit cost. Triggers include 生成图片, 画一张, 文生视频, 图生视频, 配音, 配乐, 去背景, 抠图, 智能擦除, 去水印, 高清放大, 图片放大, 用哪个模型, generate an image, make a video, text to video, text to speech, remove background, erase objects, upscale image, estimate cost. Specialized flows with their own reference — Kling anime-combat video (可灵打斗, kling, 动漫打斗, 二次元打斗, 作画, anime fight, sakuga), Chinese colossal-aesthetic image (中式巨物, 巨物美学, 天宫, 奇观, 巨构, colossal, megalophobia), cinematic portrait image (人像, 写真, 电影感人像, 胶片感, 人像摄影, 女性人像, 新中式, 江南人像, 洛丽塔, 锁脸, portrait, cinematic portrait, film portrait, female portrait), and facial micro-expression video (微表情, 口型, 唇形同步, 假笑, micro-expression, facial expression, lip sync, stiff face).
+description: Generate AI media through the Oxwai open API with a single API key — images (text- and image-to-image), videos (text- and image-to-video), TTS voiceovers, music, and sound effects, plus media post-processing tools (remove background, erase unwanted parts, upscale, invisible watermark), billed in credits. Use whenever the user asks to generate or edit an image, create or animate a video, synthesize speech or a soundtrack, or process an existing image / video / audio — remove background, erase objects, upscale — even when no model is named, and also to pick a model or quote the credit cost. Triggers include 生成图片, 画一张, 文生视频, 图生视频, 配音, 配乐, 去背景, 抠图, 智能擦除, 去水印, 高清放大, 图片放大, 用哪个模型, 上传文件, 临时链接, generate an image, make a video, text to video, text to speech, remove background, erase objects, upscale image, estimate cost, upload a file, get a temporary URL. Specialized flows with their own reference — Kling anime-combat video (可灵打斗, kling, 动漫打斗, 二次元打斗, 作画, anime fight, sakuga), Chinese colossal-aesthetic image (中式巨物, 巨物美学, 天宫, 奇观, 巨构, colossal, megalophobia), cinematic portrait image (人像, 写真, 电影感人像, 胶片感, 人像摄影, 女性人像, 新中式, 江南人像, 洛丽塔, 锁脸, portrait, cinematic portrait, film portrait, female portrait), and facial micro-expression video (微表情, 口型, 唇形同步, 假笑, micro-expression, facial expression, lip sync, stiff face).
 ---
 
 # Oxwai Media
@@ -26,7 +26,7 @@ The skill ships three runners with the same core commands and output format. Nod
 
 1. Node.js >= 18 → `node scripts/oxwai.mjs ...` (identical command on every platform, including Windows)
 2. Python >= 3.8 → `python3 scripts/oxwai.py ...` on macOS/Linux; on Windows `python3` usually does not exist → `python scripts/oxwai.py ...` (or `py scripts/oxwai.py ...` via the py launcher)
-3. Neither, but POSIX sh + curl exist → `sh scripts/oxwai.sh ...` — degraded: **no `-p` flag** (pass the full params object via `--params-json '<json>'`), **no `estimate` / `--dry-run` preflight**, grep-level JSON parsing, non-base64 data-URL outputs unsupported. On Windows this needs Git Bash or WSL.
+3. Neither, but POSIX sh + curl exist → `sh scripts/oxwai.sh ...` — degraded: **no `-p` flag** (pass the full params object via `--params-json '<json>'`), **no `estimate` / `--dry-run` preflight**, grep-level JSON parsing, non-base64 data-URL outputs unsupported. `apply` works here (curl sends the multipart form; the file path goes via `-f <file>` instead of a positional). On Windows this needs Git Bash or WSL.
 
 Detection: run `command -v node || command -v python3` — first hit wins; if neither exists, use the sh runner (verify `command -v curl`). On Windows the same probe works inside Git Bash but check `python` instead of `python3`; in PowerShell use `Get-Command node,python,py -ErrorAction SilentlyContinue` (cmd: `where.exe node` etc.).
 
@@ -108,7 +108,7 @@ A paid call — `gen` or `task` without `--dry-run` — spends credits the momen
 
 1. **Consent settled** for this exact plan — the family consent on (image / audio default) with the plan stated, or the gate passed for it — otherwise stop here.
 2. **Command by `taskBased`:** `true` → `task` (polls and downloads), `false` → `gen` — never by model type.
-3. **Params:** repeatable `-p key=value` (auto-parsed as JSON) or `--params-json '<json>'`. Reference images / audio must be public URLs or base64 data URLs; for a local file, read → base64 → data URL (macOS/BSD `base64 <file> | tr -d '\n'`, GNU/Linux/Git Bash `base64 -w0 <file>`, PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>'))`). Input-slot keys come from the entry's `inputFiles`.
+3. **Params:** repeatable `-p key=value` (auto-parsed as JSON) or `--params-json '<json>'`. Reference images / audio / video must be public URLs or base64 data URLs. **For a local file, upload it with `apply` first** and use the returned URL — it works for any size up to 500MB (images / videos / audio), while the base64 inline form bloats the request body and caps out on larger files (macOS/BSD `base64 <file> | tr -d '\n'`, GNU/Linux/Git Bash `base64 -w0 <file>`, PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>'))` — keep it for small images only). Input-slot keys come from the entry's `inputFiles`.
 4. **Preflight:** the same command with `--dry-run` — validates against the catalog with no billable call and prints the cost. A fix that changes model, resolution, duration, count, or inputs sends you back through the gate.
 5. **Generate once.** The CLI downloads every output to `./oxwai-outputs/` (override with `-o`) and prints local paths, the `request_id`, and credits. Show the user the paths, the `request_id`, and the cost. The `request_id` is the consumption record id — the same string shown under the item name on the billing/consumption page; the `task_id` (async tasks) is only the polling handle. For eco models, flag settled-vs-estimate when they differ.
 
@@ -140,6 +140,12 @@ For an `-eco` model, `--max-credits <n>` excludes the channels priced above the 
 # — the params contract without the bulk. Pricing is not in the projection: quote with `estimate`.
 node scripts/oxwai.mjs models [--type <t>[,<t>...]] [--json]
 
+# Upload a local file (image / video / audio, ≤ 500MB) → short-lived public URL (fixed
+# 15 minutes, server-enforced — not adjustable) for reference-material params in gen/task.
+# Free, idempotent (same content → same URL). Upload right before submitting; if the URL
+# lapses, re-apply.
+node scripts/oxwai.mjs apply <file> [--json]
+
 # Quote the planned submission — free, server-side, pre-hold caliber; several models in one call
 # (an unpriceable one returns {model, error} without blocking the rest); --max-credits pre-checks the eco ceiling
 node scripts/oxwai.mjs estimate -m <model>[,<model>...] [-p key=value]... [--params-json '<json>'] [--max-credits <n>] [--json]
@@ -160,7 +166,10 @@ Examples (`-m` values are placeholders — take real ids from the live `models` 
 # Text-to-image with the defaults
 node scripts/oxwai.mjs gen -m <image-model-id> -p prompt="a neon-lit alley in the rain, cinematic" -p aspect_ratio="9:16" -p resolution="1K"
 
-# Image-to-video with the defaults (reference image as a public URL)
+# Local file → temporary URL (use the printed url: value as the reference param in gen/task)
+node scripts/oxwai.mjs apply ./ref.jpg
+
+# Image-to-video with the defaults (reference image as a public URL — e.g. the apply result)
 node scripts/oxwai.mjs task -m <video-model-id> -p prompt="camera slowly pushes in" -p image=https://example.com/ref.jpg -p aspect_ratio="16:9" -p resolution=480p
 
 # Generate speech
@@ -194,6 +203,7 @@ Polling (`task` after submit, and `poll`) is read-only and idempotent, so the CL
 ## Important rules
 
 - **Outputs expire.** The API is zero-storage: output URLs are short-lived upstream URLs. Only the local files downloaded by the CLI are durable — never hand users a raw output URL.
+- **Reference URLs from `apply` expire too** — **fixed 15 minutes, server-enforced, not adjustable** (temporary-transit semantics; the service is not a file host). Upload right before submitting the generation; the same content re-applies idempotently (same URL). If a long-queued task ever rejects an expired input, re-apply and resubmit. A user's own public URL or a small base64 data URL stays valid regardless — but prefer `apply` for local files: it handles videos and any size up to 500MB where the inline form caps out.
 - **Billing.** Sync `gen` charges per successful call. `task` uses two-phase billing (hold on submit, settle at terminal state); **failed tasks are not charged**. Report the printed cost to the user, and keep the printed `request_id` with the result — it is the consumption record id shown on the billing/consumption page (the `task_id` shown at submit time is only for `poll --task-id` resume). If a generation succeeds but download fails, the CLI prints the cost and saves the signed source in a `.failed-source.txt` file for an immediate retry — do not submit a duplicate solely because the first download failed.
 - **Debug without spending.** Never probe a billable endpoint with raw `curl`/`fetch`. Use `--dry-run`, then make one intentional generation call.
 - **Consent before every paid call.** Listing and quoting are free. A billable `gen`/`task` call runs under the family's consent default — image / audio on (generate immediately, plan stated), video / digital human off (wait for 「开始生成」) — or under the explicit preference that overrides it in either direction — see The generation gate.

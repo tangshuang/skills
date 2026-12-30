@@ -976,6 +976,80 @@ def cmd_poll(args):
     poll_until_terminal(args.task_id, auth, args, args.out, args.task_id)
 
 
+# Local extension → mime for the apply upload (server also sniffs magic bytes).
+EXT_MIME = {
+    'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp',
+    'gif': 'image/gif', 'bmp': 'image/bmp',
+    'mp4': 'video/mp4', 'mov': 'video/quicktime', 'webm': 'video/webm', 'mkv': 'video/x-matroska',
+    'mp3': 'audio/mpeg', 'wav': 'audio/wav', 'm4a': 'audio/mp4', 'aac': 'audio/aac',
+    'ogg': 'audio/ogg', 'flac': 'audio/flac',
+}
+
+
+def cmd_apply(args):
+    auth = require_api_key()
+    file_path = os.path.abspath(args.file)
+    if not os.path.isfile(file_path):
+        raise CliError(f'[config] no such file: {file_path}', exit_code=2)
+    ext = os.path.splitext(file_path)[1].lstrip('.').lower()
+    mime = EXT_MIME.get(ext)
+    if not mime:
+        raise CliError(
+            f'[config] unknown file type ".{ext or "?"}" — accepted: image / video / audio files '
+            '(png jpg jpeg webp gif bmp mp4 mov webm mkv mp3 wav m4a aac ogg flac)', exit_code=2)
+    with open(file_path, 'rb') as f:
+        content = f.read()
+    # Hand-rolled multipart/form-data (zero-dependency): a single field named
+    # "file". Transit upload — same content lands on the same md5 key, so
+    # retries are idempotent. The URL lifetime is fixed server-side
+    # (15 minutes) — no client knob.
+    boundary = f'----oxwai{int(time.time() * 1000)}'
+    name = os.path.basename(file_path)
+    body = b''.join([
+        f'--{boundary}\r\n'.encode('utf-8'),
+        f'Content-Disposition: form-data; name="file"; filename="{name}"\r\n'.encode('utf-8'),
+        f'Content-Type: {mime}\r\n\r\n'.encode('utf-8'),
+        content,
+        f'\r\n--{boundary}--\r\n'.encode('utf-8'),
+    ])
+    req = urllib.request.Request(
+        f'{API_BASE}/api/v1/file/apply',
+        data=body,
+        headers={
+            'Authorization': f'Bearer {auth}',
+            'User-Agent': USER_AGENT,
+            'Accept': 'application/json',
+            'Content-Type': f'multipart/form-data; boundary={boundary}',
+        },
+        method='POST')
+    try:
+        with _urlopen(req, timeout=300) as resp:
+            json_body = json.loads(resp.read().decode('utf-8') or 'null')
+    except urllib.error.HTTPError as err:
+        try:
+            payload = json.loads(err.read().decode('utf-8', 'replace'))
+        except Exception:  # noqa: BLE001 - body may not be JSON
+            payload = None
+        detail = ''
+        if isinstance(payload, dict):
+            detail = payload.get('err') or (payload.get('error') or {}).get('message') or payload.get('message') or ''
+        code = payload.get('code') if isinstance(payload, dict) else None
+        raise CliError(f'[HTTP {err.code}] {code if code is not None else err.code}: {str(detail)[:300] or "(empty response body)"}',
+                       exit_code=1, http_status=err.code) from err
+    except urllib.error.URLError as err:
+        raise CliError(f'[network] Cannot reach {API_BASE}/api/v1/file/apply: {err.reason}') from err
+    if not (json_body and json_body.get('file_url')):
+        raise CliError(f"[api] file/apply returned no file_url: {json.dumps(json_body)[:300]}")
+    if args.json:
+        log(json.dumps(json_body, ensure_ascii=False, indent=2))
+        return
+    log(f"url: {json_body['file_url']}")
+    minutes = round(int(json_body.get('expires_in', 0)) / 60)
+    window = f'{round(minutes / 60)}h' if minutes >= 60 else f'{minutes} min'
+    log(f"expires_in: {json_body.get('expires_in')}s ({window}) — submit the generation within this window; re-apply if it lapses")
+    log(f"size: {json_body.get('file_size')} bytes · mime: {json_body.get('file_mime')}")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog='oxwai.py', add_help=True,
                                      description='Oxwai Media CLI (Python, zero-dependency)')
@@ -990,6 +1064,11 @@ def build_parser():
                             'video_tool / audio_tool (image, video, audio processing tools); '
                             'comma-separated to combine (e.g. image,image_tool) '
                             '(omit or "media" for the whole media catalog)')
+
+    p_apply = sub.add_parser('apply', help='transit-upload a local file and print a short-lived '
+                                           'public URL for reference-material params')
+    p_apply.add_argument('file', help='local file path to upload')
+    p_apply.add_argument('--json', action='store_true', help='print the full upload response JSON')
 
     p_est = sub.add_parser('estimate', help='estimate the credits cost of the planned submission '
                                             '(server-side, pre-hold caliber; local approximation without a key)')
@@ -1044,6 +1123,8 @@ def main():
             cmd_models(args)
         elif args.command == 'estimate':
             cmd_estimate(args)
+        elif args.command == 'apply':
+            cmd_apply(args)
         elif args.command == 'gen':
             cmd_gen(args)
         elif args.command == 'task':

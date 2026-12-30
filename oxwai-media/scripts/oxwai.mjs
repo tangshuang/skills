@@ -6,6 +6,7 @@
  *   GET  /api/v1/models?type=media   media model catalog (with API key; falls
  *                                    back to the public /api/store/models when
  *                                    no key is configured)
+ *   POST /api/v1/file/apply      transit-upload a local file, get a short-lived URL
  *   POST /api/v1/generations     synchronous generation (image / TTS / music / sound / tools)
  *   POST /api/v1/tasks           async task (video / digital human)
  *   GET  /api/v1/tasks/:id       poll task to terminal state
@@ -81,6 +82,18 @@ const USAGE = `Usage:
       poll endpoint is the server's unmapped-error fallback, not a request
       rejection. 404 (task gone/expired) and auth errors remain fatal.
 
+  node oxwai.mjs apply <file> [--json]
+      Upload a local file to the service's temporary storage and print a
+      short-lived public URL (fixed 15 minutes — not adjustable, the service
+      enforces it). The URL is a direct substitute for a reference-image /
+      audio / video slot value in gen/task params — handier and larger-capable
+      than the base64 data-URL inline form (that one bloats the request body
+      and caps out on videos). Nothing is stored in the user's library: the
+      file is transit-uploaded, and the same content re-uploads to the same
+      key (idempotent). Upload right before submitting the generation — the
+      URL expires; if a long-queued task ever rejects the input, re-apply
+      and resubmit.
+
   node oxwai.mjs --help
 
 Options:
@@ -90,7 +103,9 @@ Options:
                      URLs or base64 data URLs.
   --params-json <json>  Merge a full JSON object into params (after -p flags).
   -o, --out <dir>    Output directory (default ${DEFAULT_OUT_DIR}, created if missing).
-  --json             models: print full catalog JSON.
+  -f, --file <path>  apply: the local file to upload (positional works too).
+  --json             models: print full catalog JSON. apply: print the full
+                     upload response JSON.
   --dry-run          gen/task: validate and print the request; do not submit.
   --max-credits <n>  estimate: pre-check the eco cost ceiling. task: submit
                      with the ceiling (eco models only, positive integer).
@@ -99,7 +114,7 @@ Options:
                      provides a value the catalog does not expose.
 
 Env:
-  OXWAI_MEDIA_API_KEY      Required for gen/task/poll. Create one in the Oxwai console
+  OXWAI_MEDIA_API_KEY      Required for apply/gen/task/poll. Create one in the Oxwai console
                      (starts with ak_).
   OXWAI_MEDIA_API_BASE     Service base URL (default ${DEFAULT_API_BASE}).
 `;
@@ -140,6 +155,7 @@ function parseArgv(argv) {
         ['p', true], ['m', true], ['o', true], ['out', true],
         ['params-json', true], ['task-id', true], ['interval', true], ['timeout', true],
         ['max-prompt-chars', true], ['max-credits', true], ['type', true],
+        ['f', true], ['file', true],
     ]);
     for (let i = 0; i < rest.length; i += 1) {
         const token = rest[i];
@@ -1137,10 +1153,81 @@ async function cmdPoll(flags) {
     await pollUntilTerminal(taskId, auth, flags, outDir, taskId);
 }
 
+/** Local extension → mime for the apply upload (server also sniffs magic bytes). */
+const EXT_MIME = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
+    gif: 'image/gif', bmp: 'image/bmp',
+    mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska',
+    mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac',
+    ogg: 'audio/ogg', flac: 'audio/flac',
+};
+
+async function cmdApply(flags, positional) {
+    const auth = requireApiKey();
+    const fileArg = flags.get('f')?.[0] || flags.get('file')?.[0] || positional[0];
+    if (!fileArg) die(2, 'apply requires a local file path: apply <file> (or -f <file>)');
+    const filePath = path.resolve(fileArg);
+    let stat;
+    try {
+        stat = fs.statSync(filePath);
+    } catch {
+        die(2, `[config] no such file: ${filePath}`);
+    }
+    if (!stat.isFile()) die(2, `[config] not a file: ${filePath}`);
+    const ext = (/\.([a-zA-Z0-9]{1,5})$/.exec(path.basename(filePath))?.[1] || '').toLowerCase();
+    const mime = EXT_MIME[ext];
+    if (!mime) {
+        die(2, `[config] unknown file type ".${ext || '?'}" — accepted: image / video / audio files (png jpg jpeg webp gif bmp mp4 mov webm mkv mp3 wav m4a aac ogg flac)`);
+    }
+    // Native FormData → undici sends a real multipart/form-data body; the server
+    // expects the single file field named "file". Transit upload: the same content
+    // lands on the same md5-addressed key (server-side dedupe), so retries are idempotent.
+    // The URL lifetime is fixed server-side (15 minutes) — no client knob.
+    const form = new FormData();
+    form.append('file', new Blob([fs.readFileSync(filePath)], { type: mime }), path.basename(filePath));
+    let res;
+    try {
+        res = await fetch(`${API_BASE}/api/v1/file/apply`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${auth}`, 'User-Agent': USER_AGENT, Accept: 'application/json' },
+            body: form,
+        });
+    } catch (err) {
+        throw new Error(`[network] Cannot reach ${API_BASE}/api/v1/file/apply: ${String(err)}`);
+    }
+    const text = await res.text();
+    let json = null;
+    try {
+        json = text ? JSON.parse(text) : null;
+    } catch {
+        json = null;
+    }
+    if (!res.ok) {
+        const errMsg = json?.err || json?.error?.message || json?.message || text.slice(0, 300) || '(empty response body)';
+        const error = new Error(`[HTTP ${res.status}] ${json?.code ?? res.status}: ${errMsg}`);
+        // @ts-ignore — attach status for hint mapping
+        error.httpStatus = res.status;
+        throw error;
+    }
+    if (!json?.file_url) {
+        throw new Error(`[api] file/apply returned no file_url: ${JSON.stringify(json).slice(0, 300)}`);
+    }
+    if (flags.has('json')) {
+        log(JSON.stringify(json, null, 2));
+        return;
+    }
+    log(`url: ${json.file_url}`);
+    const minutes = Math.round(Number(json.expires_in) / 60);
+    log(`expires_in: ${json.expires_in}s (${minutes >= 60 ? `${Math.round(minutes / 60)}h` : `${minutes} min`}) — submit the generation within this window; re-apply if it lapses`);
+    log(`size: ${json.file_size} bytes · mime: ${json.file_mime}`);
+}
+
+
+
 /* ---------------- main ---------------- */
 
 async function main() {
-    const { command, flags } = parseArgv(process.argv.slice(2));
+    const { command, flags, positional } = parseArgv(process.argv.slice(2));
     if (!command || command === '--help' || command === '-h' || flags.has('help')) {
         log(USAGE);
         return;
@@ -1148,6 +1235,7 @@ async function main() {
     try {
         if (command === 'models') await cmdModels(flags);
         else if (command === 'estimate') await cmdEstimate(flags);
+        else if (command === 'apply') await cmdApply(flags, positional);
         else if (command === 'gen') await cmdGen(flags);
         else if (command === 'task') await cmdTask(flags);
         else if (command === 'poll') await cmdPoll(flags);

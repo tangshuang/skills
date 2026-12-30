@@ -33,6 +33,7 @@ usage() {
     cat <<'EOF'
 Usage:
   sh scripts/oxwai.sh models [--json]
+  sh scripts/oxwai.sh apply -f <file>
   sh scripts/oxwai.sh gen -m <model> --params-json '<json>' [-o <dir>]
   sh scripts/oxwai.sh task -m <model> --params-json '<json>' [-o <dir>] [--no-wait] [--interval <sec>] [--timeout <sec>]
   sh scripts/oxwai.sh poll --task-id <id> [-o <dir>] [--interval <sec>] [--timeout <sec>]
@@ -40,9 +41,12 @@ Usage:
 Notes (sh fallback runner):
   - params are passed as one JSON object via --params-json (no -p flag here)
   - requires curl; base64 is needed only for data-URL outputs
+  - apply transit-uploads a local file (image / video / audio) and prints a
+    short-lived public URL (fixed 15 minutes — server-enforced) — use it as a
+    reference-material param value in gen/task
 
 Env:
-  OXWAI_MEDIA_API_KEY      API key (ak_...) — required for gen/task/poll
+  OXWAI_MEDIA_API_KEY      API key (ak_...) — required for apply/gen/task/poll
   OXWAI_MEDIA_API_BASE     defaults to https://www.oxwai.com
 EOF
     exit 0
@@ -170,6 +174,37 @@ save_outputs() { # save_outputs <terminal_body> — download every "source"
     [ "$_found" -gt 0 ] || printf 'warning: generation succeeded but returned no outputs\n'
 }
 
+cmd_apply() {
+    require_key
+    _file="${FILE:-}"
+    [ -n "$_file" ] || die "apply requires -f <file> (local image / video / audio file)" 2
+    [ -f "$_file" ] || die "[config] no such file: $_file" 2
+    _path='/api/v1/file/apply'
+    # curl -F sends a real multipart/form-data body; the server expects one
+    # field named "file". Transit upload: same content → same md5 key (idempotent).
+    # The URL lifetime is fixed server-side (15 minutes) — no client knob.
+    if ! _resp=$(curl -sS -w "$NL%{http_code}" -A "$UA" \
+        -H 'Accept: application/json' -H "Authorization: Bearer $KEY" \
+        -F "file=@$_file" "$API_BASE$_path"); then
+        die "[network] request failed" 1
+    fi
+    HTTP_CODE="${_resp##*"$NL"}"
+    BODY="${_resp%"$NL"*}"
+    case "$HTTP_CODE" in
+        2*) ;;
+        *) _err=$(printf '%s' "$BODY" | grep -o '"err":"[^"]*"' | head -1 | cut -d'"' -f4)
+           _hint=$(hint_for "$HTTP_CODE")
+           die "[HTTP $HTTP_CODE] ${_err:-$(printf '%s' "$BODY" | head -c 300)}${_hint:+
+$_hint}" 1 ;;
+    esac
+    _url=$(json_str "$BODY" file_url)
+    _expires=$(json_num "$BODY" expires_in)
+    [ -n "$_url" ] || die "[api] file/apply returned no file_url: $(printf '%s' "$BODY" | head -c 300)" 1
+    printf 'url: %s\n' "$_url"
+    printf 'expires_in: %ss — submit the generation within this window; re-apply if it lapses\n' "${_expires:-?}"
+    printf 'raw: %s\n' "$BODY"
+}
+
 cmd_models() {
     _body=''
     if [ -n "$KEY" ]; then
@@ -288,6 +323,7 @@ shift
 while [ $# -gt 0 ]; do
     case "$1" in
         -m|--model) MODEL="${2-}"; shift 2 ;;
+        -f|--file) FILE="${2-}"; shift 2 ;;
         --params-json) PARAMS_JSON="${2-}"; shift 2 ;;
         -o|--out) OUT_DIR="${2-}"; shift 2 ;;
         --task-id) TASK_ID="${2-}"; shift 2 ;;
@@ -304,6 +340,7 @@ command -v curl >/dev/null 2>&1 || die '[config] curl is required for the sh run
 
 case "$CMD" in
     models) cmd_models ;;
+    apply) cmd_apply ;;
     gen) cmd_gen ;;
     task) cmd_task ;;
     poll) cmd_poll ;;
