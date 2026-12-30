@@ -4,7 +4,7 @@
 
 ## When to load this
 
-Routed from SKILL.md (Specialized flows) for a **high-quality photographic portrait still** — a female (or any human) portrait / 写真 / film-portrait brief, a reference-photo face-lock shoot, a same-person serial shoot, or refining / diagnosing a portrait prompt whose output came out stiff, fake, or "AI-plastic". Video face performance belongs to the micro-expression flow; anime combat stays with the Kling flow; a brief with no human subject is not this flow.
+Routed from SKILL.md (Specialized flows) for a **high-quality photographic portrait still** — and that means **any image brief whose subject is a single person, where the person themselves is the deliverable**, even when no portrait keyword appears: 生成人物 / 人物形象 / 角色 / 少女 / 女孩 / 男孩 / 女人 / 男人 / 穿…的女孩, a woman / a man / a girl / a character, a female (or any human) portrait / 写真 / film-portrait brief, a reference-photo face-lock shoot, a same-person serial shoot, or refining / diagnosing a portrait prompt whose output came out stiff, fake, or "AI-plastic". Video face performance belongs to the micro-expression flow; anime combat stays with the Kling flow; panoramic / landscape briefs where the person is a small scene element are the generic path (or the colossal flow for 中式巨物 scenes); a brief with no human subject is not this flow.
 
 ## Interaction — flow-specific points
 

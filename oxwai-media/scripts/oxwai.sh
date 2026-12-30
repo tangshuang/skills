@@ -180,13 +180,64 @@ cmd_apply() {
     _file="${FILE:-}"
     [ -n "$_file" ] || die "apply requires -f <file> (local image / video / audio file)" 2
     [ -f "$_file" ] || die "[config] no such file: $_file" 2
+    # 无后缀：按内容嗅探（file 命令）补后缀——只补在 multipart 的 filename 上，
+    # 本地文件不改名、不转换；有后缀按扩展名表取 mime；都不是媒体则报错。
+    _base="${_file##*/}"
+    _ext="${_base##*.}"
+    [ "$_ext" = "$_base" ] && _ext=''
+    _mime=''
+    _upload_name="$_base"
+    if [ -z "$_ext" ]; then
+        _sniff=''
+        if command -v file >/dev/null 2>&1; then
+            _sniff=$(file -b --mime-type "$_file" 2>/dev/null) || _sniff=''
+        fi
+        case "$_sniff" in
+            image/png) _mime='image/png'; _ext='png' ;;
+            image/jpeg) _mime='image/jpeg'; _ext='jpg' ;;
+            image/webp) _mime='image/webp'; _ext='webp' ;;
+            image/gif) _mime='image/gif'; _ext='gif' ;;
+            image/bmp) _mime='image/bmp'; _ext='bmp' ;;
+            video/mp4) _mime='video/mp4'; _ext='mp4' ;;
+            video/quicktime) _mime='video/quicktime'; _ext='mov' ;;
+            video/webm) _mime='video/webm'; _ext='webm' ;;
+            audio/mpeg) _mime='audio/mpeg'; _ext='mp3' ;;
+            audio/wav|audio/x-wav) _mime='audio/wav'; _ext='wav' ;;
+            audio/mp4|audio/x-m4a) _mime='audio/mp4'; _ext='m4a' ;;
+            audio/aac) _mime='audio/aac'; _ext='aac' ;;
+            audio/ogg) _mime='audio/ogg'; _ext='ogg' ;;
+            audio/flac) _mime='audio/flac'; _ext='flac' ;;
+        esac
+        [ -n "$_mime" ] && _upload_name="${_base}.${_ext}"
+    fi
+    if [ -z "$_mime" ]; then
+    case "$_ext" in
+        png) _mime='image/png' ;;
+        jpg|jpeg) _mime='image/jpeg' ;;
+        webp) _mime='image/webp' ;;
+        gif) _mime='image/gif' ;;
+        bmp) _mime='image/bmp' ;;
+        mp4) _mime='video/mp4' ;;
+        mov) _mime='video/quicktime' ;;
+        webm) _mime='video/webm' ;;
+        mkv) _mime='video/x-matroska' ;;
+        mp3) _mime='audio/mpeg' ;;
+        wav) _mime='audio/wav' ;;
+        m4a) _mime='audio/mp4' ;;
+        aac) _mime='audio/aac' ;;
+        ogg) _mime='audio/ogg' ;;
+        flac) _mime='audio/flac' ;;
+        *) _mime='' ;;
+    esac
+    fi
+    [ -n "$_mime" ] || die "[config] cannot determine the media type of ${_base} — image / video / audio files only" 2
     _path='/api/v1/file/apply'
     # curl -F sends a real multipart/form-data body; the server expects one
     # field named "file". Transit upload: same content → same md5 key (idempotent).
     # The URL lifetime is fixed server-side (15 minutes) — no client knob.
     if ! _resp=$(curl -sS -w "$NL%{http_code}" -A "$UA" \
         -H 'Accept: application/json' -H "Authorization: Bearer $KEY" \
-        -F "file=@$_file" "$API_BASE$_path"); then
+        -F "file=@$_file;type=$_mime;filename=$_upload_name" "$API_BASE$_path"); then
         die "[network] request failed" 1
     fi
     HTTP_CODE="${_resp##*"$NL"}"

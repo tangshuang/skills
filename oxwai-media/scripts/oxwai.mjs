@@ -1165,28 +1165,28 @@ const EXT_MIME = {
     ogg: 'audio/ogg', flac: 'audio/flac',
 };
 
-/** Content sniffing fallback (first bytes of the file) — extension-less files
- *  (browser/curl downloads named "download", "image", …) are still recognized;
- *  the sniffed mime also rides along as the multipart part Content-Type. */
-function sniffMime(head) {
+/** Content sniffing for an extension-less upload: magic bytes → mime + extension.
+ *  The sniffed extension is appended to the multipart filename only — the local
+ *  file is never renamed or converted. */
+function sniffMimeExt(head) {
     const ascii = (start, end) => head.subarray(start, end).toString('latin1');
-    if (head.length >= 8 && head[0] === 0x89 && ascii(1, 4) === 'PNG') return 'image/png';
-    if (head.length >= 3 && head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF) return 'image/jpeg';
-    if (head.length >= 6 && ascii(0, 3) === 'GIF') return 'image/gif';
-    if (head.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
-    if (head.length >= 2 && ascii(0, 2) === 'BM') return 'image/bmp';
+    if (head.length >= 8 && head[0] === 0x89 && ascii(1, 4) === 'PNG') return { mime: 'image/png', ext: 'png' };
+    if (head.length >= 3 && head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF) return { mime: 'image/jpeg', ext: 'jpg' };
+    if (head.length >= 6 && ascii(0, 3) === 'GIF') return { mime: 'image/gif', ext: 'gif' };
+    if (head.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return { mime: 'image/webp', ext: 'webp' };
+    if (head.length >= 2 && ascii(0, 2) === 'BM') return { mime: 'image/bmp', ext: 'bmp' };
     if (head.length >= 12 && ascii(4, 8) === 'ftyp') {
         const brand = ascii(8, 12);
-        if (brand.startsWith('qt')) return 'video/quicktime';
-        if (brand.startsWith('M4A') || brand.startsWith('M4B')) return 'audio/mp4';
-        return 'video/mp4';
+        if (brand.startsWith('qt')) return { mime: 'video/quicktime', ext: 'mov' };
+        if (brand.startsWith('M4A') || brand.startsWith('M4B')) return { mime: 'audio/mp4', ext: 'm4a' };
+        return { mime: 'video/mp4', ext: 'mp4' };
     }
-    if (head.length >= 4 && head[0] === 0x1A && head[1] === 0x45 && head[2] === 0xDF && head[3] === 0xA3) return 'video/webm';
-    if (head.length >= 4 && ascii(0, 4) === 'OggS') return 'audio/ogg';
-    if (head.length >= 4 && ascii(0, 4) === 'fLaC') return 'audio/flac';
-    if (head.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return 'audio/wav';
-    if (head.length >= 3 && ascii(0, 3) === 'ID3') return 'audio/mpeg';
-    if (head.length >= 2 && head[0] === 0xFF && (head[1] & 0xE0) === 0xE0) return 'audio/mpeg';
+    if (head.length >= 4 && head[0] === 0x1A && head[1] === 0x45 && head[2] === 0xDF && head[3] === 0xA3) return { mime: 'video/webm', ext: 'webm' };
+    if (head.length >= 4 && ascii(0, 4) === 'OggS') return { mime: 'audio/ogg', ext: 'ogg' };
+    if (head.length >= 4 && ascii(0, 4) === 'fLaC') return { mime: 'audio/flac', ext: 'flac' };
+    if (head.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return { mime: 'audio/wav', ext: 'wav' };
+    if (head.length >= 3 && ascii(0, 3) === 'ID3') return { mime: 'audio/mpeg', ext: 'mp3' };
+    if (head.length >= 2 && head[0] === 0xFF && (head[1] & 0xE0) === 0xE0) return { mime: 'audio/mpeg', ext: 'mp3' };
     return null;
 }
 
@@ -1204,26 +1204,32 @@ async function cmdApply(flags, positional) {
     if (!stat.isFile()) die(2, `[config] not a file: ${filePath}`);
     const ext = (/\.([a-zA-Z0-9]{1,5})$/.exec(path.basename(filePath))?.[1] || '').toLowerCase();
     let mime = EXT_MIME[ext] || null;
-    if (!mime) {
-        // Extension-less or unrecognized name → sniff the content (first bytes).
+    let uploadName = path.basename(filePath);
+    if (!mime && !ext) {
+        // Extension-less upload: sniff the content and append the sniffed
+        // extension to the multipart filename (the local file is untouched).
         const fd = fs.openSync(filePath, 'r');
         try {
             const head = Buffer.alloc(16);
             const read = fs.readSync(fd, head, 0, 16, 0);
-            mime = sniffMime(head.subarray(0, read));
+            const sniffed = sniffMimeExt(head.subarray(0, read));
+            if (sniffed) {
+                mime = sniffed.mime;
+                uploadName = `${uploadName}.${sniffed.ext}`;
+            }
         } finally {
             fs.closeSync(fd);
         }
     }
     if (!mime) {
-        die(2, `[config] cannot determine the file type of ${path.basename(filePath)} — image / video / audio files only (a media file with a recognizable extension or recognizable content works; the type is detected from content when the name says nothing)`);
+        die(2, `[config] cannot determine the media type of ${path.basename(filePath)} — image / video / audio files only. ${ext ? 'The extension .' + ext + ' is not in the accepted set (png jpg jpeg webp gif bmp mp4 mov webm mkv mp3 wav m4a aac ogg flac).' : 'The file name has no extension and its content was not recognized as a media file.'}`);
     }
     // Native FormData → undici sends a real multipart/form-data body; the server
     // expects the single file field named "file". Transit upload: the same content
     // lands on the same md5-addressed key (server-side dedupe), so retries are idempotent.
     // The URL lifetime is fixed server-side (15 minutes) — no client knob.
     const form = new FormData();
-    form.append('file', new Blob([fs.readFileSync(filePath)], { type: mime }), path.basename(filePath));
+    form.append('file', new Blob([fs.readFileSync(filePath)], { type: mime }), uploadName);
     let res;
     try {
         res = await fetch(`${API_BASE}/api/v1/file/apply`, {

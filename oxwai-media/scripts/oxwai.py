@@ -988,6 +988,45 @@ EXT_MIME = {
 }
 
 
+def sniff_mime_ext(head):
+    """Content sniffing for an extension-less upload: magic bytes → (mime, ext).
+    The sniffed extension is appended to the multipart filename only — the local
+    file is never renamed or converted."""
+    def ascii_of(start, end):
+        return head[start:end].decode('latin-1', 'replace')
+    if len(head) >= 8 and head[0] == 0x89 and ascii_of(1, 4) == 'PNG':
+        return ('image/png', 'png')
+    if len(head) >= 3 and head[0] == 0xFF and head[1] == 0xD8 and head[2] == 0xFF:
+        return ('image/jpeg', 'jpg')
+    if len(head) >= 6 and ascii_of(0, 3) == 'GIF':
+        return ('image/gif', 'gif')
+    if len(head) >= 12 and ascii_of(0, 4) == 'RIFF' and ascii_of(8, 12) == 'WEBP':
+        return ('image/webp', 'webp')
+    if len(head) >= 2 and ascii_of(0, 2) == 'BM':
+        return ('image/bmp', 'bmp')
+    if len(head) >= 12 and ascii_of(4, 8) == 'ftyp':
+        brand = ascii_of(8, 12)
+        if brand.startswith('qt'):
+            return ('video/quicktime', 'mov')
+        if brand.startswith('M4A') or brand.startswith('M4B'):
+            return ('audio/mp4', 'm4a')
+        return ('video/mp4', 'mp4')
+    if len(head) >= 4 and head[0] == 0x1A and head[1] == 0x45 and head[2] == 0xDF and head[3] == 0xA3:
+        return ('video/webm', 'webm')
+    if len(head) >= 4 and ascii_of(0, 4) == 'OggS':
+        return ('audio/ogg', 'ogg')
+    if len(head) >= 4 and ascii_of(0, 4) == 'fLaC':
+        return ('audio/flac', 'flac')
+    if len(head) >= 12 and ascii_of(0, 4) == 'RIFF' and ascii_of(8, 12) == 'WAVE':
+        return ('audio/wav', 'wav')
+    if len(head) >= 3 and ascii_of(0, 3) == 'ID3':
+        return ('audio/mpeg', 'mp3')
+    if len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0:
+        return ('audio/mpeg', 'mp3')
+    return None
+
+
+
 def cmd_apply(args):
     auth = require_api_key()
     file_path = os.path.abspath(args.file)
@@ -995,10 +1034,23 @@ def cmd_apply(args):
         raise CliError(f'[config] no such file: {file_path}', exit_code=2)
     ext = os.path.splitext(file_path)[1].lstrip('.').lower()
     mime = EXT_MIME.get(ext)
+    upload_name = os.path.basename(file_path)
+    if not mime and not ext:
+        # Extension-less upload: sniff the content and append the sniffed
+        # extension to the multipart filename (the local file is untouched).
+        with open(file_path, 'rb') as f:
+            sniffed = sniff_mime_ext(f.read(16))
+        if sniffed:
+            mime, sniffed_ext = sniffed
+            upload_name = f'{upload_name}.{sniffed_ext}'
     if not mime:
         raise CliError(
-            f'[config] unknown file type ".{ext or "?"}" — accepted: image / video / audio files '
-            '(png jpg jpeg webp gif bmp mp4 mov webm mkv mp3 wav m4a aac ogg flac)', exit_code=2)
+            f'[config] cannot determine the media type of {os.path.basename(file_path)} — image / '
+            'video / audio files only. '
+            + (f'The extension .{ext} is not in the accepted set (png jpg jpeg webp gif bmp mp4 '
+               'mov webm mkv mp3 wav m4a aac ogg flac).' if ext else
+               'The file name has no extension and its content was not recognized as a media file.'),
+            exit_code=2)
     with open(file_path, 'rb') as f:
         content = f.read()
     # Hand-rolled multipart/form-data (zero-dependency): a single field named
@@ -1006,7 +1058,7 @@ def cmd_apply(args):
     # retries are idempotent. The URL lifetime is fixed server-side
     # (15 minutes) — no client knob.
     boundary = f'----oxwai{int(time.time() * 1000)}'
-    name = os.path.basename(file_path)
+    name = upload_name
     body = b''.join([
         f'--{boundary}\r\n'.encode('utf-8'),
         f'Content-Disposition: form-data; name="file"; filename="{name}"\r\n'.encode('utf-8'),
