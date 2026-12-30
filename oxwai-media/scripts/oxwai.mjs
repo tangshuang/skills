@@ -20,12 +20,15 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const DEFAULT_API_BASE = 'https://www.oxwai.com';
 const API_BASE = (process.env.OXWAI_MEDIA_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
 const USER_AGENT = 'oxwai-media-skill/1.0';
-const DEFAULT_OUT_DIR = './oxwai-outputs';
+// Outputs land in the per-user dir (~/.oxwai-media/ also holds preferences.json),
+// not the CWD — a stable location across sessions and working directories.
+const DEFAULT_OUT_DIR = path.join(os.homedir(), '.oxwai-media', 'outputs');
 const DEFAULT_POLL_INTERVAL = 5; // seconds
 const DEFAULT_TASK_TIMEOUT = 1800; // seconds (video can take a long time)
 const GEN_TIMEOUT = 600_000; // ms — sync generation can take tens of seconds to minutes
@@ -1162,6 +1165,31 @@ const EXT_MIME = {
     ogg: 'audio/ogg', flac: 'audio/flac',
 };
 
+/** Content sniffing fallback (first bytes of the file) — extension-less files
+ *  (browser/curl downloads named "download", "image", …) are still recognized;
+ *  the sniffed mime also rides along as the multipart part Content-Type. */
+function sniffMime(head) {
+    const ascii = (start, end) => head.subarray(start, end).toString('latin1');
+    if (head.length >= 8 && head[0] === 0x89 && ascii(1, 4) === 'PNG') return 'image/png';
+    if (head.length >= 3 && head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF) return 'image/jpeg';
+    if (head.length >= 6 && ascii(0, 3) === 'GIF') return 'image/gif';
+    if (head.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+    if (head.length >= 2 && ascii(0, 2) === 'BM') return 'image/bmp';
+    if (head.length >= 12 && ascii(4, 8) === 'ftyp') {
+        const brand = ascii(8, 12);
+        if (brand.startsWith('qt')) return 'video/quicktime';
+        if (brand.startsWith('M4A') || brand.startsWith('M4B')) return 'audio/mp4';
+        return 'video/mp4';
+    }
+    if (head.length >= 4 && head[0] === 0x1A && head[1] === 0x45 && head[2] === 0xDF && head[3] === 0xA3) return 'video/webm';
+    if (head.length >= 4 && ascii(0, 4) === 'OggS') return 'audio/ogg';
+    if (head.length >= 4 && ascii(0, 4) === 'fLaC') return 'audio/flac';
+    if (head.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return 'audio/wav';
+    if (head.length >= 3 && ascii(0, 3) === 'ID3') return 'audio/mpeg';
+    if (head.length >= 2 && head[0] === 0xFF && (head[1] & 0xE0) === 0xE0) return 'audio/mpeg';
+    return null;
+}
+
 async function cmdApply(flags, positional) {
     const auth = requireApiKey();
     const fileArg = flags.get('f')?.[0] || flags.get('file')?.[0] || positional[0];
@@ -1175,9 +1203,20 @@ async function cmdApply(flags, positional) {
     }
     if (!stat.isFile()) die(2, `[config] not a file: ${filePath}`);
     const ext = (/\.([a-zA-Z0-9]{1,5})$/.exec(path.basename(filePath))?.[1] || '').toLowerCase();
-    const mime = EXT_MIME[ext];
+    let mime = EXT_MIME[ext] || null;
     if (!mime) {
-        die(2, `[config] unknown file type ".${ext || '?'}" — accepted: image / video / audio files (png jpg jpeg webp gif bmp mp4 mov webm mkv mp3 wav m4a aac ogg flac)`);
+        // Extension-less or unrecognized name → sniff the content (first bytes).
+        const fd = fs.openSync(filePath, 'r');
+        try {
+            const head = Buffer.alloc(16);
+            const read = fs.readSync(fd, head, 0, 16, 0);
+            mime = sniffMime(head.subarray(0, read));
+        } finally {
+            fs.closeSync(fd);
+        }
+    }
+    if (!mime) {
+        die(2, `[config] cannot determine the file type of ${path.basename(filePath)} — image / video / audio files only (a media file with a recognizable extension or recognizable content works; the type is detected from content when the name says nothing)`);
     }
     // Native FormData → undici sends a real multipart/form-data body; the server
     // expects the single file field named "file". Transit upload: the same content

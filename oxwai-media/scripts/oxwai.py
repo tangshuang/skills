@@ -32,7 +32,9 @@ from datetime import datetime, timezone
 
 API_BASE = os.environ.get('OXWAI_MEDIA_API_BASE', 'https://www.oxwai.com').rstrip('/')
 USER_AGENT = 'oxwai-media-skill/1.0'
-DEFAULT_OUT_DIR = './oxwai-outputs'
+# Outputs land in the per-user dir (~/.oxwai-media/ also holds preferences.json),
+# not the CWD — a stable location across sessions and working directories.
+DEFAULT_OUT_DIR = os.path.expanduser('~/.oxwai-media/outputs')
 DEFAULT_POLL_INTERVAL = 5  # seconds
 DEFAULT_TASK_TIMEOUT = 1800  # seconds
 GEN_TIMEOUT = 600  # seconds — sync generation can take tens of seconds to minutes

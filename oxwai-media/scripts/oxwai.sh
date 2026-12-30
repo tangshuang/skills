@@ -16,7 +16,8 @@ API_BASE="${OXWAI_MEDIA_API_BASE:-https://www.oxwai.com}"
 API_BASE="${API_BASE%/}"
 KEY="${OXWAI_MEDIA_API_KEY:-}"
 UA='oxwai-media-skill/1.0'
-OUT_DIR='./oxwai-outputs'
+# Per-user outputs dir (~/.oxwai-media/ also holds preferences.json), not the CWD
+OUT_DIR="${HOME:-$PWD}/.oxwai-media/outputs"
 INTERVAL=5
 TIMEOUT=1800
 MODEL=''
