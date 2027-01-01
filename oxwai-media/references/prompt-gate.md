@@ -2,7 +2,7 @@
 
 A generation prompt is **billable input**: a vague prompt burns the same credits as a good one and produces an uncontrollable result. Before building params for any image / video / digital-human / music generation, classify the user's prompt. If it is conceptual rather than executable, rewrite it with the user — in **one** confirmation round, never an interrogation.
 
-Whatever the family or flow, the deliverable is **one prompt in a fenced code block**, composed for the planned aspect ratio — the default (image 9:16, video 16:9) when the user gives none. Variants only on explicit request.
+Whatever the family, the deliverable is **one prompt in a fenced code block**, composed for the planned aspect ratio — the default (image 9:16, video 16:9) when the user gives none. Variants only on explicit request.
 
 ## Classify
 
@@ -24,7 +24,7 @@ Borderline: short but filmable → treat as ready. Rich but aimed at the wrong m
 
 - **Vague aesthetic tags add substance, never named elements.** Template tags (大师杰作 / 大片高级感 / 电影美学 / 细节英文信息解析点缀 …) translate into photographic substance — medium lock, grain, halation, soft focus, contrast, texture wording — never into a new concrete element the user did not name. The agent designs the scene under disclosure; it never authors **words**: no invented English annotations, names, captions, or watermarks.
 - **In-frame text — the words are the user's, never the agent's.** Legible in-image text appears only with the user's exact words — quoted (`reading "Maison Bleu"` because the user named it), one occurrence, position and orientation stated. A 细节英文信息解析点缀 / 细节英文点缀 / lettering-accent tag **without the actual words is template filler**: render **no text**, disclose the reading in the plan line, and invite the exact words; only at the user's confirmed choice may it become faint illegible out-of-focus lettering fragments as texture. An invented word rendered legibly — even a fitting one — is a failed delivery, not a flourish.
-- **Default style.** Lock photorealistic photography into the first clause ("Photorealistic photograph, shot on …" / 「写实摄影，实拍」) and keep concept-art, illustration, and CG wording out; another art style only when the user names it or the flow pins one (SKILL.md → Phase 1 · Slots).
+- **Default style.** Lock photorealistic photography into the first clause ("Photorealistic photograph, shot on …" / 「写实摄影，实拍」) and keep concept-art, illustration, and CG wording out; another art style only when the user names it (SKILL.md → Phase 1 · Slots).
 - **Video (text-to-video):** subject + action → camera move (push in / pan / orbit / handheld / static) → lighting & atmosphere → style references → audio cue when `generate_audio` is on. One coherent shot reads better than a montage in one prompt.
 - **Video (image-to-video / reference):** the input image carries the scene — describe only the *motion and change*. With multiple reference images, bind characters the way the model's prompt desc suggests (e.g. Seedance Eco: "参考图1=角色A；参考图2=角色B").
 - **Video (first/last frame):** describe the transition between the frames, not the frames themselves.

@@ -4,19 +4,19 @@
 
 ## When to load this
 
-Routed from SKILL.md (Specialized flows) for a **high-quality photographic portrait still** — and that means **any image brief whose subject is a single person, where the person themselves is the deliverable**, even when no portrait keyword appears: 生成人物 / 人物形象 / 角色 / 少女 / 女孩 / 男孩 / 女人 / 男人 / 穿…的女孩, a woman / a man / a girl / a character, a female (or any human) portrait / 写真 / film-portrait brief, a reference-photo face-lock shoot, a same-person serial shoot, or refining / diagnosing a portrait prompt whose output came out stiff, fake, or "AI-plastic". Video face performance belongs to the micro-expression flow; anime combat stays with the Kling flow; panoramic / landscape briefs where the person is a small scene element are the generic path (or the colossal flow for 中式巨物 scenes); a brief with no human subject is not this flow.
+Enter on an **explicit cinematic or stylized portrait intent** — a register keyword in the brief (电影感人像 / 胶片感 / 人像摄影大片 / 电影感写真 / 新中式人像 / 江南人像 / 洛丽塔 / 茶会 / 锁脸 / 同人连拍 / cinematic portrait / film portrait / female portrait / face lock), a reference-photo face-lock shoot, a same-person serial shoot, or refining / diagnosing a portrait prompt whose output came out stiff, fake, or "AI-plastic". A plain portrait or single-person image brief with no cinematic or stylized intent (生成人像 / 生成人物 / 画一个少女 / a woman in a café …) is **not** this skill — the generic image path already locks photorealistic photography; do not pull those briefs in here. Video face performance belongs to the micro-expression-video skill; anime combat stays with the Kling anime-combat skill; panoramic / landscape briefs where the person is a small scene element are the generic path (the chinese-colossal-image skill for 中式巨物 scenes); a brief with no human subject is not this skill.
 
 ## Interaction — flow-specific points
 
-The SKILL.md protocol applies as is (collect → quote → execute). **Model choice is fully open — the methodology is engine-agnostic**: the compiled paragraph drops into any mainstream image model, and the user's pick always wins. On top of the protocol:
+The oxwai-media skill's interaction protocol applies as is (collect → quote → execute). **Model choice is fully open — the methodology is engine-agnostic**: the compiled paragraph drops into any mainstream image model, and the user's pick always wins. On top of the protocol:
 
-- **Ask round vs. auto-consent.** The image family's consent default is **on** (SKILL.md → The generation gate): a generation brief delivers the one prompt, states the ★ plan (cheapest-capable model · params · count · estimate) in one line, and generates in the same turn. The ask round happens only when the user asks about models / cost / options, or when they switched the image family to confirming — the round-referenced bullets below assume that case.
+- **Ask round vs. auto-consent.** The image family's consent default is **on** (oxwai-media SKILL.md → The generation gate): a generation brief delivers the one prompt, states the ★ plan (cheapest-capable model · params · count · estimate) in one line, and generates in the same turn. The ask round happens only when the user asks about models / cost / options, or when they switched the image family to confirming — the round-referenced bullets below assume that case.
 - **Input slot.** Face-lock mode needs an image input slot — check `inputFiles` when shortlisting (`image` on most entries).
-- **Defaults.** `aspect_ratio=9:16` + 1K (a portrait brief; swap to 4:5 / 3:4 / 1:1 or a 16:9 environmental portrait in the round when the intent says so). A user's 4K / 8K passes the K-words rule (SKILL.md → Phase 1 · Slots): quality intent — the default reading — stays 1K with the reading disclosed in the plan line; a firm size reading is a blocking question, the tier quoted against the 1K default, never a silent plan. Photorealistic photography is both the SKILL.md default and this flow's native register — the compiled prompt opens with the photographic medium lock and closes with lens + film.
-- **Prompt capacity.** A compiled prompt naturally runs 60–120 English words (≈100–220 CJK chars): the compact cinematic register sits at 60–90, the fashion / beauty register at 90–120. Target the chosen model's `params.prompt.desc` cap — compress prose, never truncate. No declared cap → compile at full length (SKILL.md → Important rules).
+- **Defaults.** `aspect_ratio=9:16` + 1K (a portrait brief; swap to 4:5 / 3:4 / 1:1 or a 16:9 environmental portrait in the round when the intent says so). A user's 4K / 8K passes the K-words rule (oxwai-media SKILL.md → Phase 1 · Slots): quality intent — the default reading — stays 1K with the reading disclosed in the plan line; a firm size reading is a blocking question, the tier quoted against the 1K default, never a silent plan. Photorealistic photography is both the SKILL.md default and this flow's native register — the compiled prompt opens with the photographic medium lock and closes with lens + film.
+- **Prompt capacity.** A compiled prompt naturally runs 60–120 English words (≈100–220 CJK chars): the compact cinematic register sits at 60–90, the fashion / beauty register at 90–120. Target the chosen model's `params.prompt.desc` cap — compress prose, never truncate. No declared cap → compile at full length (oxwai-media SKILL.md → Important rules).
 - **One prompt, one image.** The deliverable is **one prompt** in a fenced code block; exactly one image is generated per request. A serial set (N prompts, prop rotation) is compiled only when the user explicitly asks for several — each is its own quoted, gated generation.
 - **Content boundaries.** Subjects are adults by default. Mature charm is written into expression, gaze, cut, light, and distance — not into exposure; the non-explicit principle of the source skills carries over. No minor-coded presentation regardless of a stated adult age.
-- **Style boundary.** This flow compiles photographic portraits; an anime / illustration / 3D portrait is taken only when the user names that art style (SKILL.md → Phase 1 · Slots) — the segment structure survives, the medium lock switches to the named register.
+- **Style boundary.** This flow compiles photographic portraits; an anime / illustration / 3D portrait is taken only when the user names that art style (oxwai-media SKILL.md → Phase 1 · Slots) — the segment structure survives, the medium lock switches to the named register.
 
 ## The compile method
 
@@ -237,40 +237,40 @@ Photorealistic cinematic film portrait in gentle rain: seated gracefully near th
 ### Example 2 | 玫瑰花廊 (tea-party register · full-length proportion recipe · 85mm · 9:16)
 
 ```
+Photorealistic film portrait under a timber rose arbor blooming with blush and ivory blossoms outside a vintage garden villa, warm spring afternoon sunlight filtering through leaves onto her hem: a full-length slightly low waist-level shot capturing natural tall slender proportions, balanced 7.5-head body ratio with naturally long slender calves and proper anatomical knee-to-ankle length, clear floor space below her shoes. A young East Asian woman with delicate slim natural shoulders rests an open ivory scalloped-lace parasol against her shoulder while lifting one skirt corner with the other hand and a gentle smile, looking brightly toward the lens; wearing luminous warm-porcelain skin with authentic subtle texture, soft apricot-peach matte eyeshadow, delicate lower lashes, and dusty-rose satin lips; dressed in a cream French-rose cotton-sateen high-waist OP with a square lace collar and ruched puff sleeves, ivory jacquard over-knee socks, and caramel-brown vintage Mary Janes, styled with a braided lace straw bonnet and a pearl strand choker; tactile cotton-sateen weave catching the warm side light, shot on an 85mm f/1.4 lens on Kodak Portra 400 film with fine organic grain.
+```
 
 ### Example 3 | CBD dusk candid (modern urban · realism pass · 85mm · 9:16)
 
 ```
 Photorealistic candid editorial photograph, shot on a full-frame camera, 85mm lens at f/2, documentary framing. A young East Asian adult woman in a dark charcoal tailored wool suit and ivory silk shirt walks through a modern CBD lobby at dusk. Caught mid-stride, she holds a charcoal cashmere coat over her forearm and glances briefly past the camera with calm authority, jaw relaxed, lips lightly pressed, not posing. Her skin has visible pores, faint under-eye texture, fine natural texture, a clean even complexion, and no beauty smoothing; a few stray strands of black hair are loosened by wind. The wool suit shows real fabric weave, pressure creases at the elbow, and slight shoulder asymmetry, while the silk shirt has natural wrinkles near the buttons; a steel watch catches mixed light. Cold blue dusk enters through floor-to-ceiling glass, and warm amber lobby lamps light one side of her face; marble floor and distant glass doors blur into real reflections. Kodak Portra 400 tones, fine organic grain, subtle lens falloff, slightly imperfect candid timing.
 ```
-Photorealistic film portrait under a timber rose arbor blooming with blush and ivory blossoms outside a vintage garden villa, warm spring afternoon sunlight filtering through leaves onto her hem: a full-length slightly low waist-level shot capturing natural tall slender proportions, balanced 7.5-head body ratio with naturally long slender calves and proper anatomical knee-to-ankle length, clear floor space below her shoes. A young East Asian woman with delicate slim natural shoulders rests an open ivory scalloped-lace parasol against her shoulder while lifting one skirt corner with the other hand and a gentle smile, looking brightly toward the lens; wearing luminous warm-porcelain skin with authentic subtle texture, soft apricot-peach matte eyeshadow, delicate lower lashes, and dusty-rose satin lips; dressed in a cream French-rose cotton-sateen high-waist OP with a square lace collar and ruched puff sleeves, ivory jacquard over-knee socks, and caramel-brown vintage Mary Janes, styled with a braided lace straw bonnet and a pearl strand choker; tactile cotton-sateen weave catching the warm side light, shot on an 85mm f/1.4 lens on Kodak Portra 400 film with fine organic grain.
-```
 
 (In a Chinese conversation each example is written in Chinese — same information, the same canonical terms; one prompt, one code block.)
 
-## Generation path (oxwai commands)
+## Generation path (via the oxwai-media skill)
 
-**Flow: collect (SKILL.md → Phase 1) → quote → `gen --dry-run` → generate — one prompt, one image, under the image family's consent default (on) with the ★ plan stated in one line; the ask round happens only when the user asks about models / cost / options or switched the image family to confirming.** `<model>` below is whatever the user chose (the ★ cheapest-capable pick by default); shortlist ids are placeholders — take candidates from the live list each time, never from this example.
+**Flow: collect (oxwai-media SKILL.md → Phase 1) → quote → `gen --dry-run` → generate — one prompt, one image, under the image family's consent default (on) with the ★ plan stated in one line; the ask round happens only when the user asks about models / cost / options or switched the image family to confirming.** `<model>` below is whatever the user chose (the ★ cheapest-capable pick by default); shortlist ids are placeholders — take candidates from the live list each time, never from this example.
 
 ```bash
-# 1. Quick list for the image shortlist (read contracts per SKILL.md → Phase 1)
-node scripts/oxwai.mjs models --type image,image_tool   # image entries + image-processing tools, with cost ranges
+# 1. Quick list for the image shortlist (read contracts per the oxwai-media skill (Phase 1))
+node <oxwai>/oxwai.mjs models --type image,image_tool   # image entries + image-processing tools, with cost ranges
 
 # 2. Quote — batched over the shortlist at the planned params
-node scripts/oxwai.mjs estimate -m <a>,<b>,<c> -p aspect_ratio=9:16 -p resolution=1K
+node <oxwai>/oxwai.mjs estimate -m <a>,<b>,<c> -p aspect_ratio=9:16 -p resolution=1K
 
 # 3a. Text-to-image — submit the compiled portrait paragraph in the user's language.
 #     One call, one image — the single prompt:
-node scripts/oxwai.mjs gen -m <model> \
+node <oxwai>/oxwai.mjs gen -m <model> \
   -p prompt="$(cat portrait.txt)" -p aspect_ratio=9:16 -p resolution=1K --dry-run
-node scripts/oxwai.mjs gen -m <model> \
+node <oxwai>/oxwai.mjs gen -m <model> \
   -p prompt="$(cat portrait.txt)" -p aspect_ratio=9:16 -p resolution=1K
 
 # 3b. Face-lock entry: pass the reference photo in the entry's inputFiles slot
-#     (local file → base64 data URL — SKILL.md → Phase 3; the tr -d form works on both BSD and GNU base64);
+#     (local file → base64 data URL — oxwai-media SKILL.md → Phase 3; the tr -d form works on both BSD and GNU base64);
 #     the lock sentence is the prompt's first clause, the body carries zero facial words
 IMG_URL="data:image/jpeg;base64,$(base64 < ref.jpg | tr -d '\n')"
-node scripts/oxwai.mjs gen -m <model> \
+node <oxwai>/oxwai.mjs gen -m <model> \
   -p image="$IMG_URL" \
   -p prompt="Keep the same young East Asian woman's face and natural features from the reference photo. …" \
   -p aspect_ratio=9:16 -p resolution=1K --dry-run
@@ -278,8 +278,9 @@ node scripts/oxwai.mjs gen -m <model> \
 
 Notes:
 
-- `--dry-run` first, and the command by `taskBased` (`gen` for sync entries, `task` for task-based ones) — SKILL.md → Phase 3.
+- `<oxwai>` = the oxwai-media skill's scripts directory — load that skill for runner detection (node / python / sh) and the full command semantics.
+- `--dry-run` first, and the command by `taskBased` (`gen` for sync entries, `task` for task-based ones) — oxwai-media SKILL.md → Phase 3.
 - Prompt length: stay within the chosen entry's advertised cap — compress prose, never truncate. Quotes inside the prompt: pass via `--params-json '{"prompt": "…", "aspect_ratio": "9:16"}'` when shell quoting gets hairy.
 - Exactly one image per request. A serial set compiles N prompts and runs N single-output calls, one after another, each quoted and gated up front as one plan. If the portrait drifts (plastic face / stiff stance / warped smile), diagnose via the failure table, fix the prompt, regenerate — a regeneration is a new paid call and passes the generation gate too. For plastic / campaign-ad gloss, run the realism pass first; an eco fast tier may bias toward smoothing, so disclose that trade-off when it is selected.
 - The aspect ratio is the slot value — 9:16 unless the user set one in the round.
-- Post-processing a delivered image — 去背景 / 擦除 / 高清放大 — resolves the tool entry live from the step-1 pull (`--type image,image_tool` includes the `?type=image_tool&client=agent` entries; the full recipe is in [models.md](models.md)): **去背景 → `remove-background`** (`scene`: general / human / product), **擦除 → `erase-image`** (`scene`: `selected_area_erase` + `area` normalized coords or `maskUrl` mask / `full_screen_text_erase`), 高清放大 → `upscale-image`. Each is its own quoted paid call (`gen` — `taskBased` per entry; the image goes in the entry's `inputFiles` slot as a **public https URL** — tool models reject a base64 data URL with HTTP 400, unlike generation models, so a local file must be hosted at a URL first), under the image family's consent default and only when the user asks for that processing.
+- Post-processing a delivered image — 去背景 / 擦除 / 高清放大 — resolves the tool entry live from the step-1 pull (`--type image,image_tool` includes the `?type=image_tool&client=agent` entries; the full recipe is in the oxwai-media skill's references/models.md): **去背景 → `remove-background`** (`scene`: general / human / product), **擦除 → `erase-image`** (`scene`: `selected_area_erase` + `area` normalized coords or `maskUrl` mask / `full_screen_text_erase`), 高清放大 → `upscale-image`. Each is its own quoted paid call (`gen` — `taskBased` per entry; the image goes in the entry's `inputFiles` slot as a **public https URL** — tool models reject a base64 data URL with HTTP 400, unlike generation models, so a local file must be hosted at a URL first), under the image family's consent default and only when the user asks for that processing.

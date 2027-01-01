@@ -4,11 +4,11 @@
 
 ## When to load this
 
-Routed from SKILL.md (Specialized flows) for controlling a character's **facial expression / micro-expression / lip sync** in an AI video — also when a video brief centers on a face close-up performance, with or without dialogue. If the input has no human face at all (empty scenery, pure objects, distant action), don't force an expression arc — ask for the emotional intent or the facial shot requirement in the ask round (block ⑤).
+Enter (triggers in this skill's SKILL.md description) when controlling a character's **facial expression / micro-expression / lip sync** in an AI video — also when a video brief explicitly centers on face-performance control, with or without dialogue. General video generation whose subject is not facial performance is the generic video path. If the input has no human face at all (empty scenery, pure objects, distant action), don't force an expression arc — ask for the emotional intent or the facial shot requirement in the ask round (block ⑤).
 
 ## Interaction — flow-specific points
 
-The SKILL.md protocol applies as is (collect → one ask round → execute). **Model choice is fully open — the methodology is engine-agnostic**: the compiled expression block embeds into any video model's prompt (t2v) or rides on a face reference image (i2v), and the user's pick always wins. On top of the protocol:
+The oxwai-media skill's interaction protocol applies as is (collect → one ask round → execute). **Model choice is fully open — the methodology is engine-agnostic**: the compiled expression block embeds into any video model's prompt (t2v) or rides on a face reference image (i2v), and the user's pick always wins. On top of the protocol:
 
 - **Input slot.** A face / identity reference needs image-input support — check `inputFiles` and the `capability` flags when shortlisting (`first_frame_url` / `image` / `reference_image_urls`).
 - **Defaults.** 5 s, `aspect_ratio=16:9`, 480p, photorealistic (medium lock in the first clause of the camera block), no dialogue, static chest-up close-up (below). Where the model offers no 480p tier, plan its lowest tier and flag it.
@@ -35,7 +35,7 @@ Language: muscle names are written in **Chinese characters with an optional Engl
 | **Rough** | Emotion plus some context (character, trigger, dialogue, duration) | Keep the user's elements; fill gaps from the default settings and disclose in one line outside the code block |
 | **Complete** | An existing expression prompt or a full prompt with an expression section | Diagnose-and-refine: validate against the non-negotiables and self-check, keep the user's structure, fix only missing muscles / missing timing / symmetrized plasticity — no full rewrite unless asked |
 
-**Question discipline**: only three decisive ambiguities, asked once in the ask round's block ⑤ (max 3 plain questions): ① is there dialogue and what is it (decides the speech block); ② target duration (decides the timing table); ③ realistic / anime / 3D (decides the imperfection scale; default realistic — SKILL.md's photorealistic default). The ultra-rough tier asks none — defaults: no dialogue, 5 s, photorealistic, `aspect_ratio=16:9`, `resolution=480p`, chest-up close-up, realistic-scale imperfections (surface them in block ②; the user can swap any of them there).
+**Question discipline**: only three decisive ambiguities, asked once in the ask round's block ⑤ (max 3 plain questions): ① is there dialogue and what is it (decides the speech block); ② target duration (decides the timing table); ③ realistic / anime / 3D (decides the imperfection scale; default realistic — the oxwai-media skill's photorealistic default). The ultra-rough tier asks none — defaults: no dialogue, 5 s, photorealistic, `aspect_ratio=16:9`, `resolution=480p`, chest-up close-up, realistic-scale imperfections (surface them in block ②; the user can swap any of them there).
 
 ### Default settings (ultra-rough input uses these directly)
 
@@ -312,30 +312,31 @@ Intent mapping: user's original "awkward but polite smile" → decomposed into t
 
 (A second reference shape — speaking while holding back tears, with per-clause lip shapes and the speech stack — follows the same block structure; see the emotional-word lookup and speech-stack sections to compose it.)
 
-## Generation path (oxwai commands)
+## Generation path (via the oxwai-media skill)
 
-**Flow: collect (SKILL.md → Phase 1) → one ask round → `task --dry-run` → submit.** `<model>` below is whatever the user chose. The compiled block is the prompt body (standalone close-up clip) or an embedded section of a larger prompt (then only the whole is submitted).
+**Flow: collect (oxwai-media SKILL.md → Phase 1) → one ask round → `task --dry-run` → submit.** `<model>` below is whatever the user chose. The compiled block is the prompt body (standalone close-up clip) or an embedded section of a larger prompt (then only the whole is submitted).
 
 ```bash
-# 1. Quick list for the video shortlist (read contracts per SKILL.md → Phase 1)
-node scripts/oxwai.mjs models --type video,video_tool   # video entries + video-processing tools, with cost ranges
+# 1. Quick list for the video shortlist (read contracts per the oxwai-media skill (Phase 1))
+node <oxwai>/oxwai.mjs models --type video,video_tool   # video entries + video-processing tools, with cost ranges
 
 # 2. Quote — batched over the shortlist at the planned params
-node scripts/oxwai.mjs estimate -m <a>,<b> -p aspect_ratio=16:9 -p resolution=480p -p duration=5
+node <oxwai>/oxwai.mjs estimate -m <a>,<b> -p aspect_ratio=16:9 -p resolution=480p -p duration=5
 
 # 3a. Text-to-video: submit with the compiled block as the prompt
-node scripts/oxwai.mjs task -m <model> \
+node <oxwai>/oxwai.mjs task -m <model> \
   -p prompt="$(cat expression-block.txt)" -p aspect_ratio=16:9 -p resolution=480p -p duration=5 --dry-run
 
 # 3b. Face reference / identity lock: pass the user's face image in the entry's inputFiles
 #     slot (local file → base64 data URL); the block still rides as the prompt
-node scripts/oxwai.mjs task -m <model> \
+node <oxwai>/oxwai.mjs task -m <model> \
   -p first_frame_url=https://.../face.jpg \
   -p prompt="$(cat expression-block.txt)" -p resolution=480p -p duration=5 --dry-run
 ```
 
 Notes:
 
+- `<oxwai>` = the oxwai-media skill's scripts directory — load that skill for runner detection (node / python / sh) and the full command semantics.
 - `--dry-run` first, then `task`. The block's internal timeline must match the submitted `duration` param (segments sum to it); mismatch → fix the timing table before submitting.
 - 480p is the default first submission. A higher final tier is the user's call — settle it in the round (block ⑤) rather than asking again after the draft. The rerun is a new paid call and passes the generation gate on its own numbers.
 - On a stiff/plastic result, do not reword blindly: audit against the self-check — usually a missing asymmetry item, a zeroed breathing layer, an over-intense direct translation, or a frozen ending — fix the specific gap and regenerate.

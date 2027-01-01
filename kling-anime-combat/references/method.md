@@ -4,13 +4,13 @@
 
 ## When to load this
 
-Routed from SKILL.md (Specialized flows) for an **animated fight / duel video** on Kling — 2D anime / cel / 2.5D / Chinese 3D-animation duels, brawls, showdowns, a "fight scene", or film/game IP fan-made combat (the high-risk zone for copyright moderation). Read this whole file before writing anything. If the user names Kling but the brief is **not** animated combat (e.g. live-action realism), use only Steps 1-4 + Step 6 and skip the Step 5 direction layer.
+Enter (triggers in this skill's SKILL.md description) for an **animated fight / duel video** on Kling — 2D anime / cel / 2.5D / Chinese 3D-animation duels, brawls, showdowns, a "fight scene", or film/game IP fan-made combat (the high-risk zone for copyright moderation). Read this whole file before writing anything. If the user names Kling but the brief is **not** animated combat (e.g. live-action realism), use only Steps 1-4 + Step 6 and skip the Step 5 direction layer.
 
 Write the compiled prompt in the user's language — Chinese and English both work on Kling; the four-segment headers below are given in English with Chinese equivalents. Terminology pairs (English + Chinese written together) are the most robust across moderation channels.
 
 ## Model resolution (eco first, fuzzy-matched against the live catalog)
 
-**The catalog is the single source of truth and ids drift — re-resolve every time; never hardcode.** Find the rows whose id contains `kling` in the quick list (`models --type video,video_tool`; series grouping is not in the agent projection), then verify the matched entries' `params` / `capability` / `limits` (SKILL.md → Phase 1).
+**The catalog is the single source of truth and ids drift — re-resolve every time; never hardcode.** Find the rows whose id contains `kling` in the quick list (`models --type video,video_tool`; series grouping is not in the agent projection), then verify the matched entries' `params` / `capability` / `limits` (oxwai-media SKILL.md → Phase 1).
 
 Resolution rules, in order:
 
@@ -259,20 +259,20 @@ Combat-segment writing demo (one act showing the "three frames + receiver three 
 - Animated fights: decisive contacts written as three frames; receiver three states complete and rolling damage persists; sakuga terms bilingual; the reversal spends capital earned earlier — no comeback from nothing.
 - The SFX & music segment is complete and states the dialogue status.
 
-## Generation path (oxwai commands)
+## Generation path (via the oxwai-media skill)
 
-**Flow: resolve model → compile → one ask round (SKILL.md → Phase 2) → generation gate → 480p draft → gate again → 1080p final.** Long videos are expensive, so the first submission defaults to a 480p draft. Settle the draft→final plan in the round itself (block ⑤ — "480p draft only" / "draft, then 1080p" / "1080p straight away"), with the 480p and 1080p quotes side by side. Each run is its own paid call and passes the generation gate on its own numbers. On the draft, verify three things — no janky frames entering motion at the open, the mid-film slow-motion tempo feels right, and the style never drifts to 3D.
+**Flow: resolve model → compile → one ask round (oxwai-media SKILL.md → Phase 2) → generation gate → 480p draft → gate again → 1080p final.** Long videos are expensive, so the first submission defaults to a 480p draft. Settle the draft→final plan in the round itself (block ⑤ — "480p draft only" / "draft, then 1080p" / "1080p straight away"), with the 480p and 1080p quotes side by side. Each run is its own paid call and passes the generation gate on its own numbers. On the draft, verify three things — no janky frames entering motion at the open, the mid-film slow-motion tempo feels right, and the style never drifts to 3D.
 
 ```bash
 # 1. Resolve the model + verify the contract (never write ids from memory)
-node scripts/oxwai.mjs models | grep -i kling
+node <oxwai>/oxwai.mjs models | grep -i kling
 
 # 2. Quote — one batched call prices both twins; label every figure an estimate
-node scripts/oxwai.mjs estimate -m kling-4.5-eco,kling-v4.5-preview -p resolution=480p -p duration=45
-node scripts/oxwai.mjs estimate -m kling-4.5-eco,kling-v4.5-preview -p resolution=1080p -p duration=45
+node <oxwai>/oxwai.mjs estimate -m kling-4.5-eco,kling-v4.5-preview -p resolution=480p -p duration=45
+node <oxwai>/oxwai.mjs estimate -m kling-4.5-eco,kling-v4.5-preview -p resolution=1080p -p duration=45
 
 # 3a. Eco pure text-to-video (pass the compiled four-segment prompt whole)
-node scripts/oxwai.mjs task -m kling-4.5-eco \
+node <oxwai>/oxwai.mjs task -m kling-4.5-eco \
   -p prompt="$(cat prompt.txt)" -p mode=t2v \
   -p resolution=480p -p duration=45 -p aspect_ratio=16:9 --dry-run
 # Drop --dry-run to submit for real; if the prompt contains double quotes, pass it via
@@ -280,18 +280,19 @@ node scripts/oxwai.mjs task -m kling-4.5-eco \
 
 # 3b. Eco multi-image all-round reference (bind characters/scene as separate images;
 #     convert local files to base64 data URLs first)
-node scripts/oxwai.mjs task -m kling-4.5-eco \
+node <oxwai>/oxwai.mjs task -m kling-4.5-eco \
   --params-json '{"mode":"reference","reference_image_urls":["https://.../hero.png","https://.../rival.png","https://.../village.png"],"prompt":"@Image1=hero ... @Image2=rival ... @Image3=scene ... (four segments)","resolution":"480p","duration":45}' --dry-run
 
 # 3c. Preview single-first-frame i2v (aspect ratio follows the frame; do not pass aspect_ratio)
-node scripts/oxwai.mjs task -m kling-v4.5-preview \
+node <oxwai>/oxwai.mjs task -m kling-v4.5-preview \
   -p first_frame_url=https://.../frame.jpg -p mode=i2v \
   -p prompt="..." -p resolution=480p -p duration=45 --dry-run
 ```
 
 Notes:
 
-- `--dry-run` first, `task` (never `gen`), `--max-credits` for a stated budget, async polling — all per SKILL.md (Phase 3, Eco cost ceiling).
+- `<oxwai>` = the oxwai-media skill's scripts directory — load that skill for runner detection (node / python / sh) and the full command semantics.
+- `--dry-run` first, `task` (never `gen`), `--max-credits` for a stated budget, async polling — all per the oxwai-media skill (Phase 3, Eco cost ceiling).
 - Local reference images become base64 data URLs; the eco twin takes at most 6.
 - Prompt length: the catalog states no cap — submit the four segments whole. Only on an opaque 400, trim in-act detail inside the segments rather than burning money probing the exact limit.
 

@@ -4,20 +4,20 @@
 
 ## When to load this
 
-Routed from SKILL.md (Specialized flows) for a **Chinese colossal-aesthetic still image** — or to refine/diagnose a prompt for one — whether or not a model is named. Poetry input (a classical Chinese verse to turn into a scene) and reference-image input (translate a reference into the Chinese colossal style) enter the same flow. If the input has no Chinese element and no Chinese-direction intent, put a one-line route check in the ask round (block ⑤) — don't fabricate a Chinese reading.
+Enter (triggers in this skill's SKILL.md description) for a **Chinese colossal-aesthetic still image** — or to refine/diagnose a prompt for one — whether or not a model is named. Poetry input (a classical Chinese verse to turn into a scene) and reference-image input (translate a reference into the Chinese colossal style) enter the same skill. If the input has no Chinese element and no Chinese-direction intent, put a one-line route check in the ask round (block ⑤) — don't fabricate a Chinese reading.
 
 ## Interaction — flow-specific points
 
-The SKILL.md protocol applies as is (collect → quote → execute). **Model choice is fully open — the methodology is engine-agnostic**: any image model can render it, and the user's pick always wins. On top of the protocol:
+The oxwai-media skill's interaction protocol applies as is (collect → quote → execute). **Model choice is fully open — the methodology is engine-agnostic**: any image model can render it, and the user's pick always wins. On top of the protocol:
 
-- **Ask round vs. auto-consent.** The image family's consent default is **on** (SKILL.md → The generation gate): a generation brief delivers the one prompt, states the ★ plan (cheapest-capable model · params · count · estimate) in one line, and generates in the same turn. The ask round happens only when the user asks about models / cost / options, or when they switched the image family to confirming — the round-referenced bullets below assume that case.
+- **Ask round vs. auto-consent.** The image family's consent default is **on** (oxwai-media SKILL.md → The generation gate): a generation brief delivers the one prompt, states the ★ plan (cheapest-capable model · params · count · estimate) in one line, and generates in the same turn. The ask round happens only when the user asks about models / cost / options, or when they switched the image family to confirming — the round-referenced bullets below assume that case.
 
 - **Input slot.** Reference-image input needs an image input slot — check `inputFiles` when shortlisting (`image` on most entries, `image_urls` on minimax-h3-image).
-- **Prompt capacity.** The methodology's medium is a long paragraph (a compiled prompt naturally runs 250-350 CJK chars or 400-600 EN words). Target the chosen model's `params.prompt.desc` cap — e.g. seedream's ≤300 CJK / 600 EN words — compress prose, never truncate. No declared cap → compile at full length (SKILL.md → Important rules). A smaller catalog cap is a mismatch worth one line in the round (hard compression to a sparse sketch, or a roomier model).
-- **One prompt, one image.** The deliverable is **one prompt**, and **exactly one image is generated per request** from it (SKILL.md → One output per request). Quote that single image in block ①.
-- **Style.** SKILL.md's default applies, and the Render register below says the same: photorealistic photography, locked into the prompt's first clause (「写实摄影，实拍」 / "Photorealistic photograph, shot on …"). The aesthetic routes below choose content, not render style; a non-photographic route (blueprint, concept art) is taken only when the user explicitly asks for it.
+- **Prompt capacity.** The methodology's medium is a long paragraph (a compiled prompt naturally runs 250-350 CJK chars or 400-600 EN words). Target the chosen model's `params.prompt.desc` cap — e.g. seedream's ≤300 CJK / 600 EN words — compress prose, never truncate. No declared cap → compile at full length (oxwai-media SKILL.md → Important rules). A smaller catalog cap is a mismatch worth one line in the round (hard compression to a sparse sketch, or a roomier model).
+- **One prompt, one image.** The deliverable is **one prompt**, and **exactly one image is generated per request** from it (oxwai-media SKILL.md → One output per request). Quote that single image in block ①.
+- **Style.** The oxwai-media skill's default applies, and the Render register below says the same: photorealistic photography, locked into the prompt's first clause (「写实摄影，实拍」 / "Photorealistic photograph, shot on …"). The aesthetic routes below choose content, not render style; a non-photographic route (blueprint, concept art) is taken only when the user explicitly asks for it.
 - **Prompt output.** One self-sufficient paragraph, in a fenced code block the user can copy verbatim, in the user's language. Variants — other densities, other cameras, a translation — only when the user explicitly asks for them.
-- **Ratio and resolution.** `aspect_ratio=9:16` + 1K unless the user names another tier — and a named 4K / 8K first passes the K-words rule (SKILL.md → Phase 1 · Slots): quality intent (the default reading) stays 1K with the reading disclosed; a firm size reading is a blocking question, the K-tier quoted against the 1K default, never a silent plan. The one prompt is composed to fit that single ratio — never a prompt per ratio, never a ratio switch on your own. Block ② shows both so the user can swap them.
+- **Ratio and resolution.** `aspect_ratio=9:16` + 1K unless the user names another tier — and a named 4K / 8K first passes the K-words rule (oxwai-media SKILL.md → Phase 1 · Slots): quality intent (the default reading) stays 1K with the reading disclosed; a firm size reading is a blocking question, the K-tier quoted against the 1K default, never a silent plan. The one prompt is composed to fit that single ratio — never a prompt per ratio, never a ratio switch on your own. Block ② shows both so the user can swap them.
 - **Contract.** The ratio param is `aspect_ratio` on seedream / qwen / wan / z-image. Image models are mostly sync `gen` (minimax-h3-image is task-based → `task`) — the `taskBased` field is authoritative.
 
 ## The compile method
@@ -55,7 +55,7 @@ Two pillars, both mandatory:
 - **Specialized architectural terms stay in Chinese characters in both languages** (斗栱 / 庑殿 / 鸱吻 / 须弥座 …) — image models respond to these stably and Chinese-trained models read them natively; embed them directly even in English prose (e.g. "monumental 斗栱 bracket sets", "a white-marble 须弥座 terrace"). The nomenclature follows the orthodox tradition of the Song-dynasty 《营造法式》 (1103) and 梁思成《清式营造则例》 (1934); information content stays aligned across languages.
 - A model that never saw the conversation can still paint the frame: every fact it needs (figure costume, architectural family, light direction) is stated inside the prompt itself — no "as above", no deixis.
 - **Aspect ratio is a slot, not prose**: 9:16 unless the user names one; it appears in the heading and in the `aspect_ratio` param, never in the prompt body — but the framing is composed for it (a vertical hanging-scroll composition by default). An archetype with a natural ratio of its own (16:9 handscroll, 1:1 album) is worth one line of mention, never a second prompt or a ratio switch on your own.
-- **Variants only on request.** When the user explicitly asks for several versions, write one prompt per density tier (dense / balanced / sparse) with complementary cameras (the three-camera set below) — each its own code block, all at the same ratio. Each is then its own quoted, gated generation (SKILL.md → The generation gate).
+- **Variants only on request.** When the user explicitly asks for several versions, write one prompt per density tier (dense / balanced / sparse) with complementary cameras (the three-camera set below) — each its own code block, all at the same ratio. Each is then its own quoted, gated generation (oxwai-media SKILL.md → The generation gate).
 - **No quality-word or parameter piles** (8K / 4K / masterpiece / --ar): the aesthetic lives in the prose. Failure avoidance is one natural sentence at the paragraph's end, not a negative-prompt list — output a separate negative list only if the user asks or the target is an SD-class platform needing `negative_prompt`.
 - Append a 2-3 line picture note (how to read the wonder sentence + the scale chain). Never output the gene table or rule names.
 
@@ -358,36 +358,37 @@ the sole accent. Keep tile texture coherent and the bell clapper still; avoid ex
 architecture, neon, text or watermarks.
 ```
 
-## Generation path (oxwai commands)
+## Generation path (via the oxwai-media skill)
 
-**Flow: collect (SKILL.md → Phase 1) → quote → `gen --dry-run` (or `task` for a task-based entry) → generate — one prompt, one image, under the image family's consent default (on) with the ★ plan stated in one line; the ask round happens only when the user asks about models / cost / options or switched the image family to confirming.** `<model>` below is whatever the user chose (the ★ cheapest-capable pick by default); the shortlist ids are placeholders — take candidates from the live list each time, never from this example.
+**Flow: collect (oxwai-media SKILL.md → Phase 1) → quote → `gen --dry-run` (or `task` for a task-based entry) → generate — one prompt, one image, under the image family's consent default (on) with the ★ plan stated in one line; the ask round happens only when the user asks about models / cost / options or switched the image family to confirming.** `<model>` below is whatever the user chose (the ★ cheapest-capable pick by default); the shortlist ids are placeholders — take candidates from the live list each time, never from this example.
 
 ```bash
-# 1. Quick list for the image shortlist (read contracts per SKILL.md → Phase 1)
-node scripts/oxwai.mjs models --type image,image_tool   # image entries + image-processing tools, with cost ranges
+# 1. Quick list for the image shortlist (read contracts per the oxwai-media skill (Phase 1))
+node <oxwai>/oxwai.mjs models --type image,image_tool   # image entries + image-processing tools, with cost ranges
 
 # 2. Quote — batched over the shortlist at the planned params
-node scripts/oxwai.mjs estimate -m <a>,<b>,<c> -p aspect_ratio=9:16 -p resolution=1K
+node <oxwai>/oxwai.mjs estimate -m <a>,<b>,<c> -p aspect_ratio=9:16 -p resolution=1K
 
 # 3a. Text-to-image — submit the group's prompt paragraph in the user's language.
 #     One call, one image — the single prompt:
-node scripts/oxwai.mjs gen -m <model> \
+node <oxwai>/oxwai.mjs gen -m <model> \
   -p prompt="$(cat prompt.txt)" -p aspect_ratio=9:16 -p resolution=1K --dry-run
-node scripts/oxwai.mjs gen -m <model> \
+node <oxwai>/oxwai.mjs gen -m <model> \
   -p prompt="$(cat prompt.txt)" -p aspect_ratio=9:16 -p resolution=1K
 
 # 3b. Reference-image entry: pass the user's reference image in the entry's inputFiles slot;
 #     the prompt describes the new scene only (the conversion table translated it);
 #     local file → base64 data URL
-node scripts/oxwai.mjs gen -m <model> \
+node <oxwai>/oxwai.mjs gen -m <model> \
   -p image=https://.../ref.jpg -p prompt="..." -p aspect_ratio=9:16 -p resolution=1K --dry-run
 ```
 
 Notes:
 
-- `--dry-run` first, and the command by `taskBased` (`gen` for sync entries, `task` for task-based ones such as minimax-h3-image) — SKILL.md → Phase 3.
+- `<oxwai>` = the oxwai-media skill's scripts directory — load that skill for runner detection (node / python / sh) and the full command semantics.
+- `--dry-run` first, and the command by `taskBased` (`gen` for sync entries, `task` for task-based ones such as minimax-h3-image) — oxwai-media SKILL.md → Phase 3.
 - Prompt length: stay within the chosen entry's advertised cap — compress prose, never truncate.
 - Quotes inside the prompt: pass via `--params-json '{"prompt": "...", "aspect_ratio": "9:16"}'` when shell quoting gets hairy.
 - Exactly one image is generated per request, from the single prompt. Only a requested variant set produces more prompts, and each of them is its own quoted, gated generation. If the image drifts (miniature / cyber / European pastiche), diagnose via the failure table, fix the prompt, and regenerate — a regeneration is a new paid call, so it passes the generation gate too.
 - The aspect ratio is the slot value — 9:16 unless the user set one in the round.
-- Post-processing a delivered image — 去背景 / 擦除 / 高清放大 — resolves the tool entry live from the step-1 pull (`--type image,image_tool` includes the `?type=image_tool&client=agent` entries; the full recipe is in [models.md](models.md)): **去背景 → `remove-background`** (`scene`: general / human / product), **擦除 → `erase-image`** (`scene`: `selected_area_erase` + `area` normalized coords or `maskUrl` mask / `full_screen_text_erase`), 高清放大 → `upscale-image`. Each is its own quoted paid call (`gen` — `taskBased` per entry; the image goes in the entry's `inputFiles` slot as a **public https URL** — tool models reject a base64 data URL with HTTP 400, unlike generation models, so a local file must be hosted at a URL first), under the image family's consent default and only when the user asks for that processing.
+- Post-processing a delivered image — 去背景 / 擦除 / 高清放大 — resolves the tool entry live from the step-1 pull (`--type image,image_tool` includes the `?type=image_tool&client=agent` entries; the full recipe is in the oxwai-media skill's references/models.md): **去背景 → `remove-background`** (`scene`: general / human / product), **擦除 → `erase-image`** (`scene`: `selected_area_erase` + `area` normalized coords or `maskUrl` mask / `full_screen_text_erase`), 高清放大 → `upscale-image`. Each is its own quoted paid call (`gen` — `taskBased` per entry; the image goes in the entry's `inputFiles` slot as a **public https URL** — tool models reject a base64 data URL with HTTP 400, unlike generation models, so a local file must be hosted at a URL first), under the image family's consent default and only when the user asks for that processing.
